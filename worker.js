@@ -1,0 +1,58 @@
+// 키·BPM 분석을 화면과 분리된 스레드에서 실행한다. 실제 로직은 engine.js에 있다.
+// essentia의 웹 빌드는 document가 있다고 가정하므로 워커에서 최소한만 흉내 낸다.
+self.document = { currentScript: { src: new URL('vendor/essentia-wasm.web.js', self.location.href).href } };
+importScripts('vendor/essentia-wasm.web.js', 'vendor/essentia.js-core.js', 'engine.js');
+
+let engine = null;
+let song = null, songId = null; // 지금 누적 중인 곡
+
+EssentiaWASM({ locateFile: (file) => 'vendor/' + file })
+  .then((wasm) => {
+    engine = createEngine(new Essentia(wasm));
+    postMessage({ type: 'ready' });
+  })
+  .catch((err) => postMessage({ type: 'error', message: String(err) }));
+
+const handlers = {
+  // 듣는 중: 새로 들어온 소리를 현재 곡에 보태고 결과를 갱신한다.
+  feed(m) {
+    if (m.id !== songId) { song = new engine.Song(m.sampleRate); songId = m.id; }
+    song.feed(m.samples);
+    const r = song.result();
+    if (!r) { postMessage({ type: 'idle' }); return; }
+    postMessage({ type: 'result', id: m.id, ...r, bpm: engine.bpm(m.window, m.sampleRate) });
+  },
+
+  // 같은 곡 비교: 두 녹음을 각각 분석하고 조옮김 폭을 직접 잰다.
+  compare(m) {
+    const one = (s) => ({ ...engine.keyOf(s, m.sampleRate), bpm: engine.bpm(s, m.sampleRate) });
+    const a = one(m.a), b = one(m.b);
+    if (a.pc === undefined || b.pc === undefined) throw new Error('녹음이 너무 짧습니다.');
+    postMessage({ type: 'compared', a, b, ...engine.transposition(m.a, m.b, m.sampleRate) });
+  },
+
+  // 시험 페이지: 파일 하나를 예전 방식과 새 방식으로 각각 분석한다.
+  file(m) {
+    const sr = m.sampleRate;
+    const winLen = Math.min(m.samples.length, Math.floor(sr * 30));
+    const start = Math.floor((m.samples.length - winLen) / 3);
+    const win = m.samples.subarray(start, start + winLen);
+    postMessage({
+      type: 'file-result', n: m.n,
+      legacy: engine.legacyKeyOf(win, sr),
+      window: engine.keyOf(win, sr),
+      whole: engine.keyOf(m.samples, sr),
+    });
+  },
+};
+
+onmessage = (e) => {
+  const m = e.data;
+  const fail = (message) => postMessage({ type: 'error', id: m.id, n: m.n, source: m.type, message });
+  if (!engine) { fail('분석 엔진이 아직 준비되지 않았습니다.'); return; }
+  try {
+    handlers[m.type](m);
+  } catch (err) {
+    fail(String(err));
+  }
+};

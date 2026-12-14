@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tonic · 정확도 시험</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f5f2; --card: #ffffff; --text: #1c1b19; --muted: #6f6c66;
+    --line: #e4e1da; --accent: #3d5afe; --good: #1f9d62; --low: #c4472f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151516; --card: #1f1f21; --text: #f1efea; --muted: #9a968e; --line: #313134; --accent: #8c9eff; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text); padding: 40px 20px;
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { color: var(--muted); margin: 0 0 12px; }
+  a { color: var(--accent); }
+  .drop {
+    display: block; border: 2px dashed var(--line); border-radius: 16px; padding: 28px; text-align: center;
+    background: var(--card); cursor: pointer; margin: 20px 0;
+  }
+  .drop.over { border-color: var(--accent); }
+  .drop input { display: none; }
+  .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .tile .label { font-size: 12px; color: var(--muted); }
+  .tile .value { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tile .sub { font-size: 12px; color: var(--muted); }
+  .scroll { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+  table { border-collapse: collapse; width: 100%; min-width: 720px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  td.file { white-space: normal; word-break: break-all; min-width: 200px; }
+  select { font: inherit; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .ok { color: var(--good); font-weight: 600; }
+  .bad { color: var(--low); font-weight: 600; }
+  .why { font-size: 12px; color: var(--muted); font-weight: 400; }
+  button { font: inherit; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>정확도 시험</h1>
+  <p>키를 이미 아는 곡 파일을 올리면 예전 방식과 새 방식의 결과를 나란히 채점합니다. <a href="./">앱으로 돌아가기</a></p>
+
+  <label class="drop" id="drop">
+    <input type="file" id="files" accept="audio/*,video/mp4" multiple>
+    <b>오디오 파일을 여기에 끌어다 놓거나 눌러서 고르세요</b><br>
+    <span>mp3, m4a, wav 등 · 여러 개 선택 가능 · 파일은 이 컴퓨터 밖으로 나가지 않습니다</span>
+  </label>
+
+  <p>파일 이름에 <b>[Am]</b>이나 <b>(F# major)</b>처럼 괄호로 키를 적어 두면 정답이 자동으로 채워집니다. 직접 고른 정답은 파일 이름별로 기억합니다.</p>
+
+  <div class="summary" id="summary" hidden>
+    <div class="tile"><div class="label">예전 방식 · 30초</div><div class="value" id="sum-legacy">–</div><div class="sub">기준 1개</div></div>
+    <div class="tile"><div class="label">새 방식 · 같은 30초</div><div class="value" id="sum-window">–</div><div class="sub">기준 4개 투표</div></div>
+    <div class="tile"><div class="label">새 방식 · 곡 전체</div><div class="value" id="sum-whole">–</div><div class="sub">기준 4개 투표 + 누적</div></div>
+  </div>
+
+  <div class="scroll" id="table-wrap" hidden>
+    <table>
+      <thead><tr><th>파일</th><th>정답</th><th>예전 방식 · 30초</th><th>새 방식 · 같은 30초</th><th>새 방식 · 곡 전체</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <p id="status" style="margin-top:14px"></p>
+  <button id="clear" hidden>목록 비우기</button>
+</main>
+<script src="test.js"></script>
+</body>
+</html>
