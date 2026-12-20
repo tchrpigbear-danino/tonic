@@ -18,13 +18,17 @@ apply() {
     name=$(basename "$f")
     cp "$f" "$WEB/.$name.new" && mv "$WEB/.$name.new" "$WEB/$name"
   done
-  if [ -d "$SRC/vendor" ]; then
-    rm -rf "$WEB/.vendor.new" "$WEB/.vendor.old"
-    cp -r "$SRC/vendor" "$WEB/.vendor.new" || return 1
-    [ -d "$WEB/vendor" ] && mv "$WEB/vendor" "$WEB/.vendor.old"
-    mv "$WEB/.vendor.new" "$WEB/vendor"
-    rm -rf "$WEB/.vendor.old"
+  if [ -f "$SRC/manifest.json" ]; then
+    cp "$SRC/manifest.json" "$WEB/.manifest.json.new" && mv "$WEB/.manifest.json.new" "$WEB/manifest.json"
   fi
+  for d in vendor icons; do
+    [ -d "$SRC/$d" ] || continue
+    rm -rf "$WEB/.$d.new" "$WEB/.$d.old"
+    cp -r "$SRC/$d" "$WEB/.$d.new" || return 1
+    [ -d "$WEB/$d" ] && mv "$WEB/$d" "$WEB/.$d.old"
+    mv "$WEB/.$d.new" "$WEB/$d"
+    rm -rf "$WEB/.$d.old"
+  done
 
   # 서버 설정이 바뀌었으면 검사를 통과할 때만 적용하고, 아니면 되돌린다.
   if ! cmp -s "$SRC/deploy/headers.conf" "$HEADERS_CONF" || ! cmp -s "$SRC/deploy/nginx.conf" "$SITE_CONF"; then

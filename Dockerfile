@@ -6,6 +6,7 @@ COPY deploy/headers.conf /etc/nginx/headers.conf
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deploy/sync.sh /usr/local/bin/tonic-sync
 COPY deploy/40-start-sync.sh /docker-entrypoint.d/40-start-sync.sh
-COPY index.html app.js worker.js engine.js recorder-worklet.js test.html test.js /usr/share/nginx/html/
+COPY index.html app.js music.js worker.js engine.js recorder-worklet.js test.html test.js manifest.json /usr/share/nginx/html/
 COPY vendor /usr/share/nginx/html/vendor
+COPY icons /usr/share/nginx/html/icons
 EXPOSE 80

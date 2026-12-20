@@ -177,6 +177,11 @@ function createEngine(essentia) {
         agree = backing ? backing.count : 0;
         strength *= 0.85; // 보정한 결과는 조금 덜 확신한다
       }
+      // 차점 후보: 보정했다면 보정 전의 키, 아니면 표를 받은 다른 키
+      const other = fixed
+        ? { pc: winner.pc, minor: winner.minor }
+        : ranked.find((c) => !(c.pc === key.pc && c.minor === key.minor));
+      const alt = other ? { pc: other.pc, minor: other.minor } : null;
 
       // 최근 30초만 따로 본 결과. 곡이 바뀌었는지 짐작하는 데 쓴다.
       let recent = null;
@@ -201,6 +206,7 @@ function createEngine(essentia) {
         agree,
         total: PROFILES.length,
         corrected: !!fixed, // 음계를 보고 5도 이웃 키로 고쳤는지
+        alt,
         seconds: this.seconds,
         recent,
       };

@@ -5,214 +5,342 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tonic · 지금 나오는 노래의 키</title>
 <meta name="description" content="지금 나오는 노래를 듣고 키와 BPM을 알려 주는 웹앱. 소리는 브라우저 안에서만 분석합니다.">
+<meta name="theme-color" content="#f4f2ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Tonic">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f6f5f2; --card: #ffffff; --text: #1c1b19; --muted: #6f6c66;
-    --line: #e4e1da; --accent: #3d5afe; --good: #1f9d62; --mid: #c98a00; --low: #c4472f;
+    --hue: 255;
+    --bg: #f4f2ee; --card: #ffffff; --text: #1b1a1f; --muted: #6e6a73; --line: #e6e2dc; --seg: #f0ede8;
+    --accent: oklch(0.54 0.19 var(--hue)); --on-accent: #ffffff;
+    --good: #1f9d62; --mid: #b97f00; --low: #c4472f;
+    --shadow: 0 1px 2px rgba(27, 26, 31, .04), 0 8px 24px rgba(27, 26, 31, .05);
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #151516; --card: #1f1f21; --text: #f1efea; --muted: #9a968e; --line: #313134; --accent: #8c9eff; }
+    :root {
+      --bg: #141416; --card: #1d1d20; --text: #f2f0ec; --muted: #9c98a1; --line: #2e2e33; --seg: #28282c;
+      --accent: oklch(0.78 0.14 var(--hue)); --on-accent: #131316;
+      --good: #4cc38a; --mid: #e0a52e; --low: #f0785f;
+      --shadow: none;
+    }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif;
-    display: flex; justify-content: center; padding: 40px 20px;
+    padding: 24px 20px 64px; -webkit-text-size-adjust: 100%;
   }
-  main { width: 100%; max-width: 520px; }
-  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: -0.01em; }
-  .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+  .shell { max-width: 1080px; margin: 0 auto; }
+  a { color: inherit; }
 
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 28px; }
-  #result { text-align: center; }
-  #key { font-size: 104px; font-weight: 700; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-  #scale { font-size: 20px; color: var(--muted); margin-top: 8px; min-height: 30px; }
+  /* 머리말 */
+  .top { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .top svg { width: 28px; height: 28px; flex: none; }
+  .top h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; }
+  .top p { margin: 0 0 0 auto; color: var(--muted); font-size: 13px; text-align: right; }
+  @media (max-width: 420px) { .top p { display: none; } body { padding: 18px 14px 56px; } .card { padding: 18px; } }
+
+  .layout { display: grid; gap: 24px; }
+  @media (min-width: 980px) {
+    .layout { grid-template-columns: minmax(0, 430px) minmax(0, 1fr); align-items: start; gap: 32px; }
+    .col-main { position: sticky; top: 20px; }
+  }
+  @media (max-width: 979px) { .shell { max-width: 540px; } }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px; box-shadow: var(--shadow); }
+  h2 { font-size: 16px; margin: 0; letter-spacing: -0.01em; }
+  .hint { font-size: 13px; color: var(--muted); margin: 0; }
+
+  /* 버튼 */
+  button, .btn {
+    font: inherit; font-weight: 600; border-radius: 12px; padding: 11px 16px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; line-height: 1.3;
+    transition: background .15s, border-color .15s, transform .05s;
+  }
+  button:hover:not(:disabled) { border-color: color-mix(in oklch, var(--text) 30%, var(--line)); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.primary:hover:not(:disabled) { border-color: var(--accent); filter: brightness(1.06); }
+  button.small { padding: 6px 10px; font-size: 13px; border-radius: 9px; font-weight: 600; }
+  button.ghost { background: transparent; }
+  button.link { border: 0; background: none; padding: 0; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: underline; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button svg { width: 18px; height: 18px; flex: none; }
+
+  /* 키 원판 */
+  .wheel { position: relative; width: min(100%, 330px); aspect-ratio: 1; margin: 0 auto; --level: 0; }
+  .wheel svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .seg { fill: var(--seg); transition: fill .35s ease; }
+  .seg.near { fill: color-mix(in oklch, var(--accent) 16%, var(--seg)); }
+  .seg.rel { fill: color-mix(in oklch, var(--accent) 38%, var(--seg)); }
+  .seg.on { fill: var(--accent); }
+  .seg-label { font-size: 12.5px; font-weight: 700; fill: var(--muted); text-anchor: middle; dominant-baseline: central; transition: fill .35s ease; }
+  .seg-label.minor { font-size: 10.5px; font-weight: 600; }
+  .seg-label.on { fill: var(--on-accent); }
+  .seg-label.rel, .seg-label.near { fill: var(--text); }
+  .halo { fill: none; stroke: var(--accent); stroke-width: 3; opacity: var(--level); transition: opacity .1s linear; }
+  .wheel-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-align: center; }
+  #key { font-size: clamp(46px, 15vw, 62px); font-weight: 750; line-height: 1; letter-spacing: -0.03em; }
+  #scale { font-size: 14px; color: var(--muted); margin-top: 6px; min-height: 21px; }
+  #key-ko { font-size: 12px; color: var(--muted); min-height: 18px; }
   #result.empty #key { color: var(--line); }
 
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
-  .stat .label { font-size: 12px; color: var(--muted); }
-  .stat .value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-  .conf { margin-top: 24px; text-align: left; }
-  .conf .row { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
-  .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
-  .bar > div { height: 100%; width: 0; border-radius: 3px; transition: width .3s ease; }
-  #conf-fill { background: var(--low); }
+  .conf { margin-top: 18px; }
+  .conf .row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .conf .row span:first-child { white-space: nowrap; }
+  .conf .row span:last-child { text-align: right; }
+  .bar { height: 6px; border-radius: 3px; background: var(--seg); overflow: hidden; }
+  .bar > div { height: 100%; width: 0; border-radius: 3px; transition: width .3s ease; background: var(--low); }
   #conf-fill[data-level="보통"] { background: var(--mid); }
   #conf-fill[data-level="높음"] { background: var(--good); }
-  #meter-fill { background: var(--accent); transition: width .08s linear; }
+  #alt { font-size: 12px; color: var(--muted); margin: 6px 0 0; min-height: 18px; }
 
-  .controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-  button {
-    font: inherit; font-weight: 600; border-radius: 12px; padding: 12px 16px; cursor: pointer;
-    border: 1px solid var(--line); background: var(--card); color: var(--text); flex: 1 1 auto;
-  }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  @media (prefers-color-scheme: dark) { button.primary { color: #111; } }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+  @media (max-width: 400px) { .stats { grid-template-columns: repeat(2, 1fr); gap: 12px 8px; } }
+  .stat .label { font-size: 11.5px; color: var(--muted); }
+  .stat .value { font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat .value small { font-size: 11px; font-weight: 500; color: var(--muted); display: block; white-space: normal; line-height: 1.3; min-height: 14px; }
+
+  .info { margin-top: 16px; display: grid; gap: 10px; }
+  .info-row { display: grid; grid-template-columns: 44px 1fr; gap: 8px; align-items: start; }
+  .info-row > span { font-size: 12px; color: var(--muted); padding-top: 5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; }
+  .chip { background: var(--seg); border-radius: 9px; padding: 4px 9px; font-size: 13.5px; font-weight: 650; line-height: 1.35; text-align: center; min-width: 34px; }
+  .chip small { display: block; font-size: 10px; font-weight: 500; color: var(--muted); line-height: 1.1; }
+  .chip.tonic { background: color-mix(in oklch, var(--accent) 22%, var(--seg)); }
+  .tone-row { margin-top: 14px; display: flex; justify-content: center; }
+
+  /* 조작 */
+  .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+  .controls .wide { grid-column: 1 / -1; }
   .when-listening { display: none; }
-  body.listening .when-listening { display: block; }
+  body.listening .when-listening { display: inline-flex; }
   body.listening .when-idle { display: none; }
+  body.guiding .col-main > .controls { display: none; }
 
-  .input { margin-top: 16px; }
-  .input .row { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-  #status { margin: 14px 0 0; font-size: 14px; color: var(--muted); min-height: 21px; }
+  .status { display: flex; align-items: flex-start; gap: 8px; margin: 14px 2px 0; font-size: 14px; color: var(--muted); min-height: 21px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-top: 7px; flex: none; display: none; }
+  body.listening .dot { display: block; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; transform: scale(.8); } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } .seg, .seg-label { transition: none; } }
   #status.error { color: var(--low); }
 
-  [hidden] { display: none !important; }
-  .block { margin-top: 28px; }
-  h2 { font-size: 16px; margin: 0 0 6px; }
-  .head { display: flex; justify-content: space-between; align-items: baseline; }
-  .hint { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
-  button.link { flex: none; border: 0; background: none; padding: 0; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: underline; }
+  #guide { margin-top: 16px; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  #guide-text { margin: 8px 0 0; font-size: 15px; }
+  #guide-progress { margin-top: 8px; min-height: 20px; }
+  .steps { display: flex; gap: 6px; margin-top: 12px; }
+  .steps i { height: 4px; flex: 1; border-radius: 2px; background: var(--seg); }
+  .steps i.done { background: var(--accent); }
+
+  /* 두 곡 비교 */
+  #compare { margin-bottom: 20px; border-color: color-mix(in oklch, var(--accent) 45%, var(--line)); }
+  .pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; text-align: center; margin-top: 14px; }
+  .pair .label { font-size: 12px; color: var(--muted); }
+  .pk { font-size: 26px; font-weight: 750; white-space: nowrap; letter-spacing: -0.02em; }
+  .pn { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .arrow { color: var(--muted); font-size: 20px; }
+  #cmp-text { margin: 16px 0 0; font-size: 15px; }
+  #cmp-note, #cmp-capo { margin-top: 8px; }
+  .cmp-chords { margin-top: 14px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .cmp-chords div { background: var(--seg); border-radius: 9px; padding: 5px 2px; text-align: center; font-size: 13px; font-weight: 650; line-height: 1.35; }
+  .cmp-chords small { display: block; font-size: 10px; font-weight: 500; color: var(--muted); }
+  .cmp-chords span { display: block; color: var(--muted); font-size: 10px; line-height: 1; }
+  .cmp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .cmp-actions button { flex: 1 1 auto; }
+
+  /* 기록 */
+  .tabs { display: flex; gap: 6px; background: var(--seg); padding: 4px; border-radius: 14px; }
+  .tabs button { flex: 1; border: 0; background: transparent; padding: 8px 6px; border-radius: 10px; font-size: 14px; color: var(--muted); }
+  .tabs button[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+  .tabs b { font-weight: 600; font-size: 12px; opacity: .7; margin-left: 2px; }
+  .lib-hint { margin: 12px 2px 10px; }
   .records { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .records li {
     background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px;
-    display: grid; grid-template-columns: auto auto 1fr auto; gap: 4px 10px; align-items: center;
+    display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: center;
   }
-  .records li.selected { border-color: var(--accent); }
+  .records li.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .records input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
-  .rk { font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .records input[type="text"] {
-    font: inherit; min-width: 0; width: 100%; padding: 6px 8px; border-radius: 8px;
-    border: 1px solid transparent; background: transparent; color: var(--text);
+  select.rk {
+    font: inherit; font-weight: 700; font-size: 14px; color: var(--text); cursor: pointer;
+    appearance: none; -webkit-appearance: none; border: 0; border-radius: 9px; padding: 5px 9px;
+    background: color-mix(in oklch, oklch(0.7 0.15 var(--k-hue, 255)) 22%, var(--seg));
   }
-  .records input[type="text"] { border-bottom-color: var(--line); border-radius: 8px 8px 0 0; }
-  .records input[type="text"]:hover, .records input[type="text"]:focus { border-color: var(--line); outline: none; background: var(--bg); }
+  .records input[type="text"] {
+    font: inherit; min-width: 0; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-bottom-color: var(--line);
+    border-radius: 8px 8px 0 0; background: transparent; color: var(--text);
+  }
+  .records input[type="text"]:hover, .records input[type="text"]:focus { border-color: var(--line); border-radius: 8px; outline: none; background: var(--bg); }
   .acts { display: flex; gap: 6px; }
-  .acts button { flex: none; padding: 6px 10px; font-size: 13px; border-radius: 8px; }
   .rm { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
   .live { color: var(--accent); font-weight: 600; }
   .ptext { grid-column: 1 / 4; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
   .ptext b { white-space: nowrap; }
   .pside { display: flex; align-items: center; gap: 8px; flex: 1 1 150px; min-width: 0; }
-  button.wide { flex-basis: 100%; }
-  body.guiding > main > .controls { display: none; }
-  #guide { margin-top: 20px; }
-  #guide-text { margin: 6px 0 0; font-size: 15px; }
-  #guide-progress { margin: 8px 0 0; min-height: 20px; }
-  #guide .controls { margin-top: 14px; }
   #pairs-list .rm { grid-column: 1 / -1; }
+  @media (max-width: 480px) {
+    #history-list li > input[type="text"], #saved-list li > input[type="text"] { grid-column: 3 / -1; }
+    #history-list .acts, #saved-list .acts { grid-row: 2; grid-column: 4; }
+    #history-list .rm, #saved-list .rm { grid-column: 1 / 4; }
+  }
+  .empty-note { border: 1px dashed var(--line); border-radius: 14px; padding: 22px 16px; text-align: center; color: var(--muted); font-size: 14px; }
+  .lib-foot { display: flex; flex-wrap: wrap; gap: 14px; margin: 14px 2px 0; }
 
-  #compare h2 { margin-bottom: 14px; }
-  .pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; text-align: center; }
-  .pair .label { font-size: 12px; color: var(--muted); }
-  .pk { font-size: 26px; font-weight: 700; white-space: nowrap; }
-  .pn { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .arrow { color: var(--muted); font-size: 20px; }
-  #cmp-text { margin: 16px 0 0; font-size: 15px; }
-  #cmp-note { margin: 8px 0 0; }
-
-  .foot { margin: 28px 0 0; font-size: 12px; color: var(--muted); }
-  .foot a { color: inherit; }
-  details { margin-top: 24px; font-size: 14px; color: var(--muted); }
+  details { margin-top: 28px; font-size: 14px; color: var(--muted); }
   summary { cursor: pointer; color: var(--text); font-weight: 600; }
+  details ul { padding-left: 20px; }
   details li { margin: 6px 0; }
+  .foot { margin: 24px 0 0; font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
-<main>
-  <h1>Tonic</h1>
-  <p class="sub">지금 나오는 노래를 듣고 키를 알려 드립니다.</p>
+<div class="shell">
+  <header class="top">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="5" opacity=".16"/>
+      <path d="M16 5a11 11 0 0 1 9.53 5.5" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="16" cy="16" r="2.6" fill="currentColor"/>
+    </svg>
+    <h1>Tonic</h1>
+    <p>지금 나오는 노래의 키를 알려 드립니다</p>
+  </header>
 
-  <section class="card">
-    <div id="result" class="empty" aria-live="polite">
-      <div id="key">–</div>
-      <div id="scale"></div>
+  <div class="layout">
+    <div class="col-main">
+      <section class="card">
+        <div id="result" class="empty">
+          <div class="wheel" id="wheel">
+            <svg viewBox="0 0 320 320" id="wheel-svg" role="img" aria-label="5도권에서 본 현재 키"></svg>
+            <div class="wheel-center" aria-live="polite">
+              <div id="key">–</div>
+              <div id="scale"></div>
+              <div id="key-ko"></div>
+            </div>
+          </div>
 
-      <div class="conf">
-        <div class="row"><span>신뢰도</span><span id="conf">–</span></div>
-        <div class="bar"><div id="conf-fill"></div></div>
+          <div class="conf">
+            <div class="row"><span>신뢰도</span><span id="conf">–</span></div>
+            <div class="bar"><div id="conf-fill"></div></div>
+            <p id="alt"></p>
+          </div>
+
+          <div class="stats">
+            <div class="stat"><div class="label">BPM</div><div class="value" id="bpm">–</div></div>
+            <div class="stat"><div class="label">조표</div><div class="value" id="signature">–</div></div>
+            <div class="stat"><div class="label">나란한조</div><div class="value" id="relative">–</div></div>
+            <div class="stat"><div class="label">Camelot</div><div class="value" id="camelot">–</div></div>
+          </div>
+
+          <div class="info" id="key-info" hidden>
+            <div class="info-row"><span>음계</span><div class="chips" id="scale-notes"></div></div>
+            <div class="info-row"><span>코드</span><div class="chips" id="chords"></div></div>
+          </div>
+          <div class="tone-row" id="tone-row" hidden>
+            <button id="btn-tone" class="small ghost">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+              으뜸화음 들어 보기
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div class="controls">
+        <button id="btn-mic" class="primary when-idle">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 15zm6-3.5a6 6 0 0 1-12 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          마이크로 듣기
+        </button>
+        <button id="btn-tab" class="when-idle">탭 소리 듣기</button>
+        <button id="btn-guide" class="when-idle wide">같은 곡 비교 (원곡 · 리메이크)</button>
+        <button id="btn-reset" class="when-listening">새 곡으로 다시 분석</button>
+        <button id="btn-stop" class="when-listening">정지</button>
       </div>
 
-      <div class="stats">
-        <div class="stat"><div class="label">나란한조</div><div class="value" id="relative">–</div></div>
-        <div class="stat"><div class="label">BPM</div><div class="value" id="bpm">–</div></div>
-        <div class="stat"><div class="label">Camelot</div><div class="value" id="camelot">–</div></div>
-      </div>
-    </div>
-  </section>
+      <section id="guide" class="card" hidden>
+        <div class="head"><h2>같은 곡 비교</h2><span class="hint" id="guide-step"></span></div>
+        <div class="steps" aria-hidden="true"><i id="guide-dot-1"></i><i id="guide-dot-2"></i></div>
+        <p id="guide-text"></p>
+        <p class="hint" id="guide-progress" aria-live="polite"></p>
+        <div class="controls">
+          <button id="guide-mic" class="primary">마이크로 시작</button>
+          <button id="guide-tab">탭 소리로 시작</button>
+          <button id="guide-next" class="primary" hidden></button>
+          <button id="guide-cancel">취소</button>
+        </div>
+      </section>
 
-  <div class="controls">
-    <button id="btn-mic" class="primary when-idle">마이크로 듣기</button>
-    <button id="btn-tab" class="when-idle">브라우저 탭 소리 듣기</button>
-    <button id="btn-guide" class="when-idle wide">같은 곡 비교 (원곡 · 리메이크)</button>
-    <button id="btn-reset" class="when-listening">새 곡으로 다시 분석</button>
-    <button id="btn-stop" class="when-listening">정지</button>
+      <div class="status"><i class="dot" aria-hidden="true"></i><p id="status" style="margin:0">듣는 방식을 골라 시작하세요.</p></div>
+    </div>
+
+    <div class="col-side">
+      <section id="compare" class="card" hidden>
+        <div class="head"><h2>두 곡 비교</h2></div>
+        <div class="pair">
+          <div class="side"><div class="label">원곡</div><div class="pk" id="cmp-a-key"></div><div class="pn" id="cmp-a-name"></div></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="side"><div class="label">리메이크</div><div class="pk" id="cmp-b-key"></div><div class="pn" id="cmp-b-name"></div></div>
+        </div>
+        <p id="cmp-text"></p>
+        <p id="cmp-capo" class="hint" hidden></p>
+        <p id="cmp-note" class="hint" hidden></p>
+        <div class="cmp-chords" id="cmp-chords" aria-label="원곡 코드와 리메이크 코드 대응"></div>
+        <div class="cmp-actions">
+          <button id="btn-swap" class="small">원곡 ↔ 리메이크</button>
+          <button id="btn-copy" class="small">결과 복사</button>
+          <button id="btn-save-pair" class="small primary">이 비교 저장</button>
+        </div>
+      </section>
+
+      <section>
+        <div class="tabs" role="tablist" aria-label="기록">
+          <button role="tab" id="tab-history" data-tab="history" aria-selected="true">기록 <b id="count-history">0</b></button>
+          <button role="tab" id="tab-saved" data-tab="saved" aria-selected="false">저장한 기록 <b id="count-saved">0</b></button>
+          <button role="tab" id="tab-pairs" data-tab="pairs" aria-selected="false">저장한 비교 <b id="count-pairs">0</b></button>
+        </div>
+        <p class="hint lib-hint" id="history-hint"></p>
+
+        <div id="history-section"><ul id="history-list" class="records"></ul></div>
+        <div id="saved-section" hidden><ul id="saved-list" class="records"></ul></div>
+        <div id="pairs-section" hidden><ul id="pairs-list" class="records"></ul></div>
+        <div class="empty-note" id="lib-empty" hidden></div>
+
+        <div class="lib-foot">
+          <button id="btn-export" class="link">기록 내보내기</button>
+          <button id="btn-import" class="link">가져오기</button>
+          <button id="btn-clear-history" class="link">기록 모두 지우기</button>
+          <input type="file" id="import-file" accept="application/json,.json" hidden>
+        </div>
+      </section>
+
+      <details>
+        <summary>사용 방법</summary>
+        <ul>
+          <li><b>마이크로 듣기</b>: 스피커로 음악을 틀면 됩니다. 어떤 앱이든 동작하지만 주변이 조용할수록 정확합니다.</li>
+          <li><b>탭 소리 듣기</b>: 공유 창에서 "Chrome 탭"을 고르고 유튜브 탭을 선택한 뒤 "탭 오디오도 공유"를 켜세요. 소리를 직접 받아서 더 정확합니다.</li>
+          <li id="tab-help">첫 결과는 약 6초 뒤에 나오고, 곡을 듣는 동안 계속 누적해서 2초마다 갱신됩니다. 오래 들을수록 정확해집니다.</li>
+          <li><b>원판</b>: 5도권입니다. 바깥이 장조, 안쪽이 단조이고, 진하게 칠한 칸이 지금 키, 그 옆 칸들이 가까운 키입니다.</li>
+          <li><b>신뢰도</b>: "기준 4/4 일치"는 서로 다른 판정 기준 네 가지가 모두 같은 키를 골랐다는 뜻입니다. "음계로 5도 보정"은 5도 위아래 키와 헷갈리는 흔한 오류를 실제로 울린 음을 보고 바로잡았다는 뜻입니다.</li>
+          <li>결과가 어색하면 "다른 후보"와 나란한조를 확인하고, "으뜸화음 들어 보기"로 귀로 맞춰 보세요. 틀렸다면 기록에서 키를 눌러 직접 고칠 수 있습니다.</li>
+          <li>같은 곡의 두 버전을 연달아 틀면 자동으로 비교합니다. 곡 사이에 2~3초 조용한 구간이 없으면 "새 곡으로 다시 분석"을 눌러 구분해 주세요.</li>
+          <li><b>같은 곡 비교</b>: 원곡과 리메이크의 같은 부분을 차례로 들려주면, 두 녹음의 음을 직접 맞춰 봐서 키 차이를 더 정확하게 잽니다.</li>
+          <li>기록은 이 브라우저에만 보관됩니다. 다른 기기로 옮기려면 "기록 내보내기"로 파일을 만들고 그 기기에서 "가져오기"를 누르세요.</li>
+          <li>키를 아는 곡 파일로 정확도를 재 보려면 <a href="test.html">정확도 시험</a> 페이지를 여세요.</li>
+          <li>소리는 이 기기 안에서만 분석하며 저장하거나 전송하지 않습니다.</li>
+        </ul>
+      </details>
+
+      <p class="foot">분석에 <a href="https://github.com/MTG/essentia.js">essentia.js</a>를 사용합니다 · <a href="https://github.com/tchrpigbear-danino/tonic">소스 코드 (AGPL-3.0)</a></p>
+    </div>
   </div>
-
-  <div class="input when-listening">
-    <div class="row">입력 음량</div>
-    <div class="bar"><div id="meter-fill"></div></div>
-  </div>
-
-  <section id="guide" class="card block" hidden>
-    <div class="head"><h2>같은 곡 비교</h2><span class="hint" id="guide-step"></span></div>
-    <p id="guide-text"></p>
-    <p class="hint" id="guide-progress" aria-live="polite"></p>
-    <div class="controls">
-      <button id="guide-mic" class="primary">마이크로 시작</button>
-      <button id="guide-tab">탭 소리로 시작</button>
-      <button id="guide-next" class="primary" hidden></button>
-      <button id="guide-cancel">취소</button>
-    </div>
-  </section>
-
-  <p id="status">듣는 방식을 골라 시작하세요.</p>
-
-  <section id="compare" class="card block" hidden>
-    <h2>두 곡 비교</h2>
-    <div class="pair">
-      <div class="side"><div class="label">원곡</div><div class="pk" id="cmp-a-key"></div><div class="pn" id="cmp-a-name"></div></div>
-      <div class="arrow" aria-hidden="true">→</div>
-      <div class="side"><div class="label">리메이크</div><div class="pk" id="cmp-b-key"></div><div class="pn" id="cmp-b-name"></div></div>
-    </div>
-    <p id="cmp-text"></p>
-    <p id="cmp-note" class="hint" hidden>연달아 들은 두 곡을 자동으로 비교했습니다. 먼저 들은 곡을 원곡으로 봅니다.</p>
-    <div class="controls">
-      <button id="btn-swap">원곡 ↔ 리메이크 바꾸기</button>
-      <button id="btn-save-pair" class="primary">이 비교 저장</button>
-    </div>
-  </section>
-
-  <section class="block">
-    <div class="head"><h2>기록</h2><button id="btn-clear-history" class="link">모두 지우기</button></div>
-    <p class="hint" id="history-hint">분석한 곡이 여기에 자동으로 남습니다. 두 곡을 체크하면 키를 비교할 수 있습니다.</p>
-    <ul id="history-list" class="records"></ul>
-  </section>
-
-  <section class="block" id="saved-section" hidden>
-    <h2>저장한 기록</h2>
-    <ul id="saved-list" class="records"></ul>
-  </section>
-
-  <section class="block" id="pairs-section" hidden>
-    <h2>저장한 비교</h2>
-    <ul id="pairs-list" class="records"></ul>
-  </section>
-
-  <details>
-    <summary>사용 방법</summary>
-    <ul>
-      <li><b>마이크로 듣기</b>: 스피커로 음악을 틀면 됩니다. 어떤 앱이든 동작하지만 주변이 조용할수록 정확합니다.</li>
-      <li><b>브라우저 탭 소리 듣기</b>: 공유 창에서 "Chrome 탭"을 고르고 유튜브 탭을 선택한 뒤 "탭 오디오도 공유"를 켜세요. 소리를 직접 받아서 더 정확합니다.</li>
-      <li id="tab-help">첫 결과는 약 6초 뒤에 나오고, 곡을 듣는 동안 계속 누적해서 2초마다 갱신됩니다. 오래 들을수록 정확해집니다.</li>
-      <li>신뢰도의 "기준 4/4 일치"는 서로 다른 판정 기준 네 가지가 모두 같은 키를 골랐다는 뜻입니다.</li>
-      <li>"음계로 5도 보정"은 5도 위아래 키와 헷갈리는 흔한 오류를, 실제로 울린 음계 구성음을 보고 바로잡았다는 뜻입니다.</li>
-      <li>신뢰도가 낮거나 결과가 어색하면 나란한조도 함께 확인해 보세요. 가장 흔한 혼동입니다.</li>
-      <li>같은 곡의 두 버전을 연달아 틀면 자동으로 비교합니다. 곡 사이에 2~3초 조용한 구간이 없으면 "새 곡으로 다시 분석"을 눌러 구분해 주세요.</li>
-      <li><b>같은 곡 비교</b>: 원곡과 리메이크의 같은 부분을 차례로 들려주면, 두 녹음의 음을 직접 맞춰 봐서 키 차이를 더 정확하게 잽니다.</li>
-      <li>저장한 비교의 곡 이름은 그 자리에서 바로 고칠 수 있습니다.</li>
-      <li>키를 아는 곡 파일로 정확도를 재 보려면 <a href="test.html">정확도 시험</a> 페이지를 여세요.</li>
-      <li>기록은 이 브라우저에만 보관됩니다. 다른 기기나 다른 주소로 열면 따로 쌓입니다.</li>
-      <li>소리는 이 컴퓨터 안에서만 분석하며 저장하거나 전송하지 않습니다.</li>
-    </ul>
-  </details>
-
-  <p class="foot">분석에 <a href="https://github.com/MTG/essentia.js">essentia.js</a>를 사용합니다 · <a href="https://github.com/tchrpigbear-danino/tonic">소스 코드 (AGPL-3.0)</a></p>
-</main>
+</div>
+<script src="music.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
