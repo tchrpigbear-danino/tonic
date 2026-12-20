@@ -40,7 +40,7 @@ const handlers = {
   // 파일 분석: 음원 파일 하나를 통째로 분석한다. 템포는 가운데 30초로 잰다.
   analyze(m) {
     const r = engine.keyOf(m.samples, m.sampleRate);
-    if (!r) throw new Error('음원이 너무 짧습니다.');
+    if (!r) throw new Error('음원이 너무 짧거나 소리가 없습니다.');
     // 키는 마지막 10분으로 재므로, 템포도 그 범위의 가운데 30초로 잰다.
     const used = Math.min(m.samples.length, Math.floor(m.sampleRate * 600));
     const winLen = Math.min(used, Math.floor(m.sampleRate * 30));

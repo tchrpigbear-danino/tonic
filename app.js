@@ -35,6 +35,7 @@ let silentSamples = 0, timer = null, busy = false, epoch = 0;
 let pending = [], songSamples = 0; // 아직 분석 엔진에 보내지 않은 소리, 이번 곡에서 모은 전체 길이
 let drift = 0; // 최근 구간의 키가 곡 전체 결과와 연속으로 어긋난 횟수
 let workerReady = false, workerFailed = false;
+let audioStartedAt = 0, audioFallback = false, recovering = false; // 오디오 장치가 응답하지 않을 때의 복구 상태
 let beginSeq = 0; // 시작 요청 번호. 권한을 묻는 사이 취소하거나 다시 누르면 앞선 요청을 버린다.
 
 const worker = new Worker('worker.js?v=2');
@@ -122,17 +123,7 @@ async function start(s) {
   await stop();
   stream = s;
   try {
-    ctx = new AudioContext();
-    await ctx.audioWorklet.addModule('recorder-worklet.js?v=2');
-    ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
-    clearBuffer();
-
-    source = ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
-    node = new AudioWorkletNode(ctx, 'recorder', { numberOfInputs: 1, numberOfOutputs: 1 });
-    node.port.onmessage = (e) => onChunk(e.data);
-    const mute = ctx.createGain();
-    mute.gain.value = 0; // 스피커로 다시 내보내지 않는다
-    source.connect(node).connect(mute).connect(ctx.destination);
+    await openAudio(false);
   } catch (err) {
     await stop(); // 마이크와 오디오 장치를 켜 둔 채로 남기지 않는다
     throw err;
@@ -143,6 +134,50 @@ async function start(s) {
   document.body.classList.add('listening');
   holdScreen();
   setStatus('듣는 중… 음악을 틀어 주세요.');
+}
+
+// 받은 소리를 수집기로 흘려보내는 오디오 경로를 만든다.
+// noSink가 참이면 출력 장치 없이 돌린다 (소리를 내보내지 않으므로 출력 장치가 꼭 필요하지는 않다).
+async function openAudio(noSink) {
+  ctx = noSink ? new AudioContext({ sinkId: { type: 'none' } }) : new AudioContext();
+  audioStartedAt = performance.now();
+  audioFallback = noSink;
+  await ctx.audioWorklet.addModule('recorder-worklet.js?v=2');
+  ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
+  clearBuffer();
+
+  source = ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+  node = new AudioWorkletNode(ctx, 'recorder', { numberOfInputs: 1, numberOfOutputs: 1 });
+  node.port.onmessage = (e) => onChunk(e.data);
+  const mute = ctx.createGain();
+  mute.gain.value = 0; // 스피커로 다시 내보내지 않는다
+  source.connect(node).connect(mute).connect(ctx.destination);
+}
+
+// 시작한 지 몇 초가 지나도 오디오 시계가 가지 않으면 출력 장치가 응답하지 않는 것이다.
+// (블루투스 기기가 끊겼을 때 등) 출력 장치 없이 다시 열어 보고, 그래도 안 되면 멈추고 알린다.
+async function recoverAudio() {
+  const old = ctx;
+  if (old.state === 'suspended') {
+    await old.resume().catch(() => {});
+    audioStartedAt = performance.now();
+    if (ctx !== old || old.currentTime > 0.05) return;
+  }
+  if (audioFallback) {
+    await stop();
+    setStatus('오디오 장치가 응답하지 않아 듣지 못했습니다. 스피커·이어폰 연결을 확인하고 다시 시도해 주세요.', 'error');
+    return;
+  }
+  if (node) node.port.onmessage = null;
+  ctx = null;
+  await old.close().catch(() => {});
+  if (!stream) return; // 그 사이 정지했다
+  try {
+    await openAudio(true);
+  } catch (_) {
+    await stop();
+    setStatus('오디오 장치가 응답하지 않아 듣지 못했습니다. 스피커·이어폰 연결을 확인하고 다시 시도해 주세요.', 'error');
+  }
 }
 
 async function stop(message) {
@@ -205,6 +240,11 @@ function onChunk(chunk) {
 }
 
 function analyze() {
+  if (ctx && !recovering && ctx.currentTime < 0.05 && performance.now() - audioStartedAt > 2500) {
+    recovering = true;
+    recoverAudio().finally(() => { recovering = false; });
+    return;
+  }
   if (!ctx || !workerReady || busy) return;
   const sr = ctx.sampleRate;
   const sec = songSamples / sr;
@@ -486,17 +526,20 @@ const typingInLists = () => {
   const a = document.activeElement;
   return !!(a && a.tagName === 'INPUT' && a.type === 'text' && a.closest('.records'));
 };
-document.addEventListener('focusout', () => {
-  if (!renderDeferred) return;
-  setTimeout(() => {
-    if (!renderDeferred || typingInLists()) return;
-    renderLists();
-    renderCompare();
-  }, 0);
-});
+// 입력이 끝났는지 잠깐씩 확인하다가, 끝나면 미뤄 둔 목록을 그린다.
+function renderWhenIdle() {
+  const wait = setInterval(() => {
+    if (typingInLists()) return;
+    clearInterval(wait);
+    if (renderDeferred) { renderLists(); renderCompare(); }
+  }, 300);
+}
 
 function renderLists() {
-  if (typingInLists()) { renderDeferred = true; return; }
+  if (typingInLists()) {
+    if (!renderDeferred) { renderDeferred = true; renderWhenIdle(); }
+    return;
+  }
   renderDeferred = false;
   selection = selection.filter(findRecord);
   rl.history.replaceChildren(...store.history.map((r) => recordRow(r, 'history')));
@@ -943,7 +986,7 @@ function failFile(message) {
   if (!fileJob) return;
   fileJob = null;
   console.error(message);
-  setStatus('파일을 분석하지 못했습니다.', 'error');
+  setStatus('파일을 분석하지 못했습니다. 소리가 너무 작거나 짧을 수 있습니다.', 'error');
 }
 
 // ───────── 같은 곡 비교 (두 버전의 같은 부분을 차례로 듣는다) ─────────

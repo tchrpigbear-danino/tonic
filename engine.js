@@ -391,6 +391,7 @@ function createEngine(essentia) {
     result() {
       if (this.seconds < 3) return null;
       let main = this.vote(0, this.length, this.chroma);
+      if (!(main.strength > 0)) return null; // 무음이거나 음이 잡히지 않는 소리
 
       // 최근 30초만 따로 본 결과. 곡이 바뀌었는지 짐작하는 데 쓴다.
       let recent = null;
