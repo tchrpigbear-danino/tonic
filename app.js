@@ -1,6 +1,9 @@
 const WINDOW_SEC = 30; // BPM과 같은 곡 비교에 쓰는 최근 구간 (키는 곡 전체를 누적해 분석한다)
 const MIN_SEC = 6; // 첫 결과를 내기 전 최소 수집 시간
-const ANALYZE_EVERY_MS = 2000;
+const ANALYZE_EVERY_MS = 1000; // 코드 표시는 1초마다
+const FULL_EVERY_MS = 2000; // 키·BPM 판정은 2초마다
+const REC_MAX_MIN = 30; // 녹음 한 번의 최대 길이
+const FILE_MAX_MB = 300;
 const SILENCE_RMS = 0.003;
 const SILENCE_RESET_SEC = 2.5; // 이만큼 조용하면 곡이 바뀐 것으로 보고 초기화
 
@@ -13,10 +16,17 @@ const el = {
   relative: $('relative'), bpm: $('bpm'), camelot: $('camelot'), signature: $('signature'),
   keyInfo: $('key-info'), scaleNotes: $('scale-notes'), chords: $('chords'), toneRow: $('tone-row'), tone: $('btn-tone'),
   result: $('result'), tabHelp: $('tab-help'),
+  regions: $('regions'), regionBar: $('region-bar'), regionText: $('region-text'),
+  liveRow: $('live-row'), liveChords: $('live-chords'),
+  shiftRow: $('shift-row'), shiftDown: $('shift-down'), shiftUp: $('shift-up'), shiftValue: $('shift-value'),
+  shiftText: $('shift-text'), shiftChords: $('shift-chords'), toneLabel: $('tone-label'),
+  rec: $('btn-rec'), recLabel: $('rec-label'), file: $('btn-file'), audioFile: $('audio-file'),
 };
 
 Music.buildWheel(el.wheelSvg);
 let shownKey = null; // 지금 화면에 보이는 키
+let shift = 0; // 키 옮기기: 반음 몇 개를 올리거나 내려 볼지
+let lastFullAt = 0; // 마지막으로 키·BPM 판정을 요청한 시각
 let wakeLock = null;
 
 let ctx = null, stream = null, node = null, source = null;
@@ -32,9 +42,12 @@ worker.onmessage = (e) => {
   if (m.type === 'ready') { workerReady = true; return; }
   if (m.type === 'compared') { finishGuide(m); return; }
   if (m.type === 'error' && m.source === 'compare') { failGuide(m.message); return; }
+  if (m.type === 'analyzed') { finishFile(m); return; }
+  if (m.type === 'error' && m.source === 'analyze') { failFile(m.message); return; }
   busy = false;
   if (m.type === 'error') { console.error(m.message); return; }
   if (m.type === 'result' && m.id === epoch && ctx) showResult(m);
+  if (m.type === 'chords' && m.id === epoch && ctx) showChords(m.chords);
 };
 worker.onerror = (e) => setStatus('분석 엔진을 불러오지 못했습니다: ' + e.message, 'error');
 
@@ -47,7 +60,9 @@ el.mic.onclick = () => begin('mic');
 el.tab.onclick = () => begin('tab');
 el.stop.onclick = () => stop('멈췄습니다.');
 el.reset.onclick = () => { clearBuffer(); setStatus('새로 듣는 중…'); };
-el.tone.onclick = () => { if (shownKey) Music.playTonic(shownKey); };
+el.tone.onclick = () => { if (shownKey) Music.playTonic(Music.transpose(shownKey, shift)); };
+el.shiftDown.onclick = () => { shift = Math.max(-6, shift - 1); renderShift(); };
+el.shiftUp.onclick = () => { shift = Math.min(6, shift + 1); renderShift(); };
 
 // 듣는 동안 휴대폰 화면이 꺼지지 않게 한다. 지원하지 않는 브라우저에서는 그냥 넘어간다.
 async function holdScreen() {
@@ -114,6 +129,7 @@ async function start(s) {
 async function stop(message) {
   if (timer) clearInterval(timer);
   timer = null;
+  finishRecording(); // 녹음 중이었다면 여기까지를 파일로 저장한다
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
   if (node) node.port.onmessage = null;
@@ -130,11 +146,13 @@ async function stop(message) {
 
 function clearBuffer() {
   writePos = 0; filled = 0; silentSamples = 0; epoch++;
-  pending = []; songSamples = 0; drift = 0;
+  pending = []; songSamples = 0; drift = 0; lastFullAt = 0;
   endLive();
   showKey(null);
   el.conf.textContent = '–'; el.confBar.style.width = '0%';
   el.alt.textContent = ''; el.bpm.textContent = '–';
+  showRegions(null);
+  showChords(null);
 }
 
 function onChunk(chunk) {
@@ -182,9 +200,16 @@ function analyze() {
   let pos = 0;
   for (const c of pending) { samples.set(c, pos); pos += c.length; }
   pending = [];
-  const window = snapshot();
   busy = true;
-  worker.postMessage({ type: 'feed', id: epoch, samples, window, sampleRate: sr }, [samples.buffer, window.buffer]);
+  // 키·BPM 판정은 무거워서 2초마다만 하고, 그 사이에는 코드만 갱신한다.
+  const now = performance.now();
+  if (now - lastFullAt >= FULL_EVERY_MS - 200) {
+    lastFullAt = now;
+    const window = snapshot();
+    worker.postMessage({ type: 'feed', id: epoch, samples, window, sampleRate: sr }, [samples.buffer, window.buffer]);
+  } else {
+    worker.postMessage({ type: 'feed', id: epoch, samples, sampleRate: sr }, [samples.buffer]);
+  }
 }
 
 // 지금까지 모은 소리를 시간 순서대로 복사한다.
@@ -204,7 +229,8 @@ function showKey(key) {
   if (same) return;
   Music.markWheel(el.wheelSvg, key);
   el.result.classList.toggle('empty', !key);
-  el.keyInfo.hidden = el.toneRow.hidden = !key;
+  el.keyInfo.hidden = el.toneRow.hidden = el.shiftRow.hidden = !key;
+  renderShift();
   if (!key) {
     el.key.textContent = '–'; el.scale.textContent = ''; el.keyKo.textContent = '';
     el.relative.textContent = '–'; el.camelot.textContent = '–'; el.signature.textContent = '–';
@@ -227,19 +253,92 @@ function showKey(key) {
   }));
 }
 
-function showResult(r) {
-  const key = { pc: r.pc, minor: r.minor };
-  const { pc, minor } = key;
+// 키 옮기기: 반음 단위로 올리거나 내렸을 때의 키와 코드
+function renderShift() {
+  el.shiftValue.textContent = shift > 0 ? '+' + shift : String(shift);
+  el.shiftDown.disabled = shift <= -6;
+  el.shiftUp.disabled = shift >= 6;
+  el.toneLabel.textContent = shift ? '옮긴 키의 으뜸화음 들어 보기' : '으뜸화음 들어 보기';
+  if (!shownKey || shift === 0) {
+    el.shiftText.textContent = '반음 단위로 올리거나 내려서, 바뀐 키와 코드를 확인합니다.';
+    el.shiftChords.hidden = true;
+    return;
+  }
+  const to = Music.transpose(shownKey, shift);
+  el.shiftText.textContent = `반음 ${Math.abs(shift)}개 ${shift > 0 ? '올리면' : '내리면'} ${Music.label(to)} (${Music.korean(to)})입니다.`
+    + (shift > 0 ? ` 기타는 지금 코드 모양 그대로 카포 ${shift}프렛.` : '');
+  const target = Music.chords(to);
+  el.shiftChords.hidden = false;
+  el.shiftChords.replaceChildren(...Music.chords(shownKey).map((c, i) => {
+    const cell = make('div');
+    cell.append(make('small', '', c.roman), document.createTextNode(c.name), make('span', '', '↓'), document.createTextNode(target[i].name));
+    return cell;
+  }));
+}
+
+const clock = (sec) => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
+const shortKey = (k) => Music.pretty(Music.tonic(k)) + (k.minor ? 'm' : '');
+const modLabel = (regions) => (regions && regions.length > 1 ? regions.map(shortKey).join(' → ') : '');
+
+// 곡 중간에 키가 바뀌는 지점을 띠와 문장으로 보여 준다. 구간이 하나뿐이면 숨긴다.
+function showRegions(regions, totalSec, live) {
+  if (!regions || regions.length < 2) { el.regions.hidden = true; return; }
+  el.regions.hidden = false;
+  const changes = [];
+  el.regionBar.replaceChildren(...regions.map((r, i) => {
+    const end = i + 1 < regions.length ? regions[i + 1].t : Math.max(totalSec, r.t + 1);
+    const part = make('div', '', shortKey(r));
+    part.style.flexGrow = Math.max(1, end - r.t);
+    part.style.setProperty('--k-hue', Music.hue(r));
+    part.title = `${clock(r.t)}부터 ${Music.label(r)}`;
+    if (i > 0) {
+      const prev = regions[i - 1];
+      const d = (r.pc - prev.pc + 12) % 12;
+      const how = prev.minor !== r.minor ? '' : d <= 6 ? ` (반음 ${d}개 올림)` : ` (반음 ${12 - d}개 내림)`;
+      changes.push(`${clock(r.t)}쯤 ${Music.label(prev)} → ${Music.label(r)}${how}`);
+    }
+    return part;
+  }));
+  el.regionText.textContent = `곡 중간에 키가 바뀝니다: ${changes.join(', ')}.`
+    + (live ? ' 시간은 듣기 시작한 때부터 잰 것입니다.' : '');
+}
+
+// 최근에 들린 코드 (장·단 3화음만 구분하는 참고용 표시)
+function showChords(ch) {
+  el.liveRow.hidden = !ch;
+  if (!ch || !shownKey) return;
+  if (ch.recent.length === 0) {
+    el.liveChords.replaceChildren(make('span', 'chip muted', '듣는 중…'));
+    return;
+  }
+  const lastIsNow = ch.now && ch.recent.length > 0
+    && ch.recent[ch.recent.length - 1].pc === ch.now.pc && ch.recent[ch.recent.length - 1].minor === ch.now.minor;
+  el.liveChords.replaceChildren(...ch.recent.map((c, i) => {
+    const label = Music.chordLabel(c, shownKey);
+    const chip = make('span', i === ch.recent.length - 1 && lastIsNow ? 'chip now' : 'chip');
+    chip.append(make('small', '', label.roman || '·'), document.createTextNode(label.name));
+    return chip;
+  }));
+}
+
+// 판정 결과 가운데 듣기와 파일 분석이 함께 쓰는 부분을 화면에 채운다.
+function fillResult(r) {
   const pct = Math.round(Math.max(0, Math.min(1, r.strength)) * 100);
   const level = r.strength >= 0.75 ? '높음' : r.strength >= 0.6 ? '보통' : '낮음';
-
-  showKey(key);
+  showKey({ pc: r.pc, minor: r.minor });
   el.conf.textContent = `${level} (${pct}%) · ` + (r.corrected ? '음계로 5도 보정' : `기준 ${r.agree}/${r.total} 일치`);
   el.confBar.style.width = pct + '%';
   el.confBar.dataset.level = level;
   el.alt.textContent = r.alt ? `다른 후보: ${Music.label(r.alt)}` : '';
   el.bpm.textContent = r.bpm ? Math.round(r.bpm) : '–';
-  recordLive({ pc, minor, strength: r.strength, bpm: r.bpm || null });
+}
+
+function showResult(r) {
+  const { pc, minor } = r;
+  fillResult(r);
+  showRegions(r.regions, r.seconds, true);
+  showChords(r.chords);
+  recordLive({ pc, minor, strength: r.strength, bpm: r.bpm || null, mod: modLabel(r.regions) || undefined });
   // 최근 30초의 키가 곡 전체 결과와 계속 다르면(나란한조는 제외) 곡이 바뀌었을 수 있다.
   const rc = r.recent;
   const relative = rc && rc.minor !== minor && rc.pc === (minor ? (pc + 3) % 12 : (pc + 9) % 12);
@@ -299,7 +398,20 @@ const keyLabel = (r) => Music.label(r);
 const songName = (r) => (r.name && r.name.trim()) || '이름 없는 곡';
 const timeLabel = (at) => new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const metaLabel = (r) => `BPM ${r.bpm ? Math.round(r.bpm) : '–'} · 신뢰도 ${Math.round(r.strength * 100)}%`
+  + `${r.mod ? ' · 전조 ' + r.mod : ''}${r.file ? ' · 파일' : ''}`
   + `${r.adjusted ? ' · 비교로 보정' : ''}${r.edited ? ' · 직접 수정' : ''} · ${timeLabel(r.at)}`;
+
+// 새 기록을 맨 위에 넣는다. 직접 고른 곡이 없으면 바로 앞 곡과 새 곡을 자동으로 비교한다.
+function addHistory(rec) {
+  store.history.unshift(rec);
+  store.history.length = Math.min(store.history.length, HISTORY_MAX);
+  if (store.history.length >= 2 && (selection.length === 0 || autoSelected)) {
+    selection = [{ list: 'history', id: store.history[1].id }, { list: 'history', id: rec.id }];
+    autoSelected = true;
+  }
+  persist();
+  renderAll();
+}
 const findRecord = (sel) => store[sel.list].find((r) => r.id === sel.id);
 
 // 분석 결과가 갱신될 때마다 현재 곡의 기록을 만들거나 고친다.
@@ -310,20 +422,13 @@ function recordLive(data) {
   if (liveId && !rec) return;
   if (!rec) {
     liveId = newId();
-    store.history.unshift({ id: liveId, name: '', at: Date.now(), ...data });
-    store.history.length = Math.min(store.history.length, HISTORY_MAX);
-    // 직접 고른 곡이 없으면 바로 앞 곡과 지금 곡을 자동으로 비교한다.
-    if (store.history.length >= 2 && (selection.length === 0 || autoSelected)) {
-      selection = [{ list: 'history', id: store.history[1].id }, { list: 'history', id: liveId }];
-      autoSelected = true;
-    }
-    persist();
-    renderAll();
+    addHistory({ id: liveId, name: '', at: Date.now(), ...data });
     return;
   }
   if (rec.edited) { // 사용자가 키를 직접 고쳤으면 키는 덮어쓰지 않는다
     rec.strength = data.strength;
     rec.bpm = data.bpm;
+    rec.mod = data.mod;
   } else {
     Object.assign(rec, data);
   }
@@ -643,6 +748,8 @@ function cleanRecord(r) {
   };
   if (r.adjusted) out.adjusted = true;
   if (r.edited) out.edited = true;
+  if (r.file) out.file = true;
+  if (typeof r.mod === 'string' && r.mod) out.mod = r.mod.slice(0, 60);
   if (typeof r.src === 'string') out.src = r.src.slice(0, 40);
   if (r.match && typeof r.match.with === 'string' && ['높음', '보통', '낮음'].includes(r.match.level)) {
     out.match = { with: r.match.with.slice(0, 40), level: r.match.level };
@@ -684,6 +791,123 @@ rl.importFile.onchange = async () => {
 };
 
 renderAll();
+
+// ───────── 녹음 저장 · 파일 분석 ─────────
+
+let recorder = null, recTimer = null;
+
+if (!window.MediaRecorder) el.rec.hidden = true;
+el.rec.onclick = () => (recorder ? finishRecording() : startRecording());
+
+// 지금 듣고 있는 소리를 파일로 녹음한다. 끝내면 이 기기의 다운로드 폴더에 저장된다.
+function startRecording() {
+  if (!stream || recorder) return;
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  let rec;
+  try {
+    rec = new MediaRecorder(new MediaStream(stream.getAudioTracks()), type ? { mimeType: type, audioBitsPerSecond: 192000 } : undefined);
+  } catch (err) {
+    setStatus('이 브라우저에서는 녹음을 시작하지 못했습니다.', 'error');
+    return;
+  }
+  const chunks = [];
+  const startedAt = Date.now();
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onstop = () => saveRecording(chunks, rec.mimeType || type, startedAt);
+  rec.start(1000);
+  recorder = rec;
+  document.body.classList.add('recording');
+  const tick = () => {
+    const sec = (Date.now() - startedAt) / 1000;
+    el.recLabel.textContent = `녹음 끝내고 저장 (${clock(sec)})`;
+    if (sec >= REC_MAX_MIN * 60) finishRecording();
+  };
+  tick();
+  recTimer = setInterval(tick, 500);
+}
+
+function finishRecording() {
+  if (!recorder) return;
+  const rec = recorder;
+  recorder = null;
+  clearInterval(recTimer);
+  document.body.classList.remove('recording');
+  el.recLabel.textContent = '녹음 시작';
+  if (rec.state !== 'inactive') rec.stop();
+}
+
+function saveRecording(chunks, type, startedAt) {
+  if (chunks.length === 0) { setStatus('녹음된 소리가 없습니다.', 'error'); return; }
+  const ext = /mp4/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm';
+  const d = new Date(startedAt);
+  const two = (n) => String(n).padStart(2, '0');
+  const name = `tonic-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.${ext}`;
+  const url = URL.createObjectURL(new Blob(chunks, { type: type || 'audio/webm' }));
+  const a = make('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setStatus(`녹음을 저장했습니다: ${name}. "파일 분석"으로 다시 불러와 분석할 수 있습니다.`);
+}
+
+// 파일 분석: 녹음해 둔 파일이나 음원 파일을 골라 통째로 분석한다.
+let fileJob = null, fileSeq = 0;
+
+el.file.onclick = () => el.audioFile.click();
+el.audioFile.onchange = async () => {
+  const file = el.audioFile.files[0];
+  el.audioFile.value = '';
+  if (!file) return;
+  if (file.size > FILE_MAX_MB * 1024 * 1024) { setStatus(`파일이 너무 큽니다. ${FILE_MAX_MB}MB 이하만 분석할 수 있습니다.`, 'error'); return; }
+  await stop();
+  clearBuffer();
+  const job = fileJob = { n: ++fileSeq, name: file.name.replace(/\.[^.]+$/, '') };
+  setStatus(`"${file.name}"을(를) 읽는 중…`);
+  try {
+    const decoder = new OfflineAudioContext(1, 1, 44100);
+    const audio = await decoder.decodeAudioData(await file.arrayBuffer());
+    if (fileJob !== job) return; // 그 사이 다른 파일을 골랐다
+    if (audio.duration < MIN_SEC) { fileJob = null; setStatus('음원이 너무 짧습니다. 6초 이상이어야 합니다.', 'error'); return; }
+    // 여러 채널을 하나로 섞는다.
+    const samples = new Float32Array(audio.length);
+    for (let c = 0; c < audio.numberOfChannels; c++) {
+      const data = audio.getChannelData(c);
+      for (let i = 0; i < data.length; i++) samples[i] += data[i] / audio.numberOfChannels;
+    }
+    setStatus(`"${file.name}"을(를) 분석하는 중… (${clock(audio.duration)})`);
+    worker.postMessage({ type: 'analyze', n: job.n, samples, sampleRate: audio.sampleRate }, [samples.buffer]);
+  } catch (_) {
+    if (fileJob === job) fileJob = null;
+    setStatus('이 파일은 읽지 못했습니다. 이 브라우저가 지원하지 않는 형식일 수 있습니다.', 'error');
+  }
+};
+
+function finishFile(m) {
+  if (!fileJob || m.n !== fileJob.n) return;
+  const job = fileJob;
+  fileJob = null;
+  if (ctx) return; // 그 사이 듣기를 시작했다면 화면을 건드리지 않는다
+  fillResult(m);
+  showRegions(m.regions, m.duration, false);
+  showChords(null);
+  addHistory({
+    id: newId(), name: job.name, at: Date.now(), file: true,
+    pc: m.pc, minor: m.minor, strength: m.strength, bpm: m.bpm || null, mod: modLabel(m.regions) || undefined,
+  });
+  activeTab = 'history';
+  renderLists();
+  setStatus(`파일 분석을 마쳤습니다 (${clock(m.duration)}).` + (m.duration > 600 ? ' 길이가 길어 마지막 10분만 분석했습니다.' : ''));
+}
+
+function failFile(message) {
+  if (!fileJob) return;
+  fileJob = null;
+  console.error(message);
+  setStatus('파일을 분석하지 못했습니다.', 'error');
+}
 
 // ───────── 같은 곡 비교 (두 버전의 같은 부분을 차례로 듣는다) ─────────
 

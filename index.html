@@ -116,6 +116,34 @@
   .chip small { display: block; font-size: 10px; font-weight: 500; color: var(--muted); line-height: 1.1; }
   .chip.tonic { background: color-mix(in oklch, var(--accent) 22%, var(--seg)); }
   .tone-row { margin-top: 14px; display: flex; justify-content: center; }
+  .info-row > span small { display: block; font-size: 10px; line-height: 1.1; }
+  .chip.muted { color: var(--muted); font-weight: 500; }
+  .chip.now { background: var(--accent); color: var(--on-accent); }
+  .chip.now small { color: inherit; opacity: .8; }
+
+  /* 전조 띠 */
+  #regions { margin-top: 12px; }
+  .region-bar { display: flex; gap: 3px; height: 26px; }
+  .region-bar div {
+    flex: 1 1 0; min-width: 30px; border-radius: 7px; font-size: 12px; font-weight: 700; line-height: 26px; text-align: center;
+    overflow: hidden; white-space: nowrap;
+    background: color-mix(in oklch, oklch(0.7 0.15 var(--k-hue, 255)) 34%, var(--seg));
+  }
+  #region-text { margin-top: 6px; }
+
+  /* 키 옮기기 */
+  .shift { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .shift-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 650; }
+  .stepper { display: flex; align-items: center; gap: 8px; }
+  .stepper button { width: 34px; padding: 5px 0; font-size: 16px; }
+  .stepper output { min-width: 30px; text-align: center; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #shift-text { margin-top: 6px; }
+  .shift .cmp-chords { margin-top: 10px; }
+
+  /* 녹음 */
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--low); flex: none; }
+  body.recording #btn-rec { border-color: var(--low); color: var(--low); }
+  body.recording .rec-dot { animation: pulse 1.2s ease-in-out infinite; }
 
   /* 조작 */
   .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
@@ -232,6 +260,11 @@
             <p id="alt"></p>
           </div>
 
+          <div id="regions" hidden>
+            <div class="region-bar" id="region-bar" aria-hidden="true"></div>
+            <p class="hint" id="region-text"></p>
+          </div>
+
           <div class="stats">
             <div class="stat"><div class="label">BPM</div><div class="value" id="bpm">–</div></div>
             <div class="stat"><div class="label">조표</div><div class="value" id="signature">–</div></div>
@@ -240,13 +273,28 @@
           </div>
 
           <div class="info" id="key-info" hidden>
+            <div class="info-row" id="live-row" hidden><span>지금<small>참고용</small></span><div class="chips" id="live-chords"></div></div>
             <div class="info-row"><span>음계</span><div class="chips" id="scale-notes"></div></div>
             <div class="info-row"><span>코드</span><div class="chips" id="chords"></div></div>
           </div>
+
+          <div class="shift" id="shift-row" hidden>
+            <div class="shift-head">
+              <span>키 옮기기</span>
+              <div class="stepper">
+                <button id="shift-down" class="small" aria-label="반음 내리기">−</button>
+                <output id="shift-value" aria-live="polite">0</output>
+                <button id="shift-up" class="small" aria-label="반음 올리기">+</button>
+              </div>
+            </div>
+            <p class="hint" id="shift-text"></p>
+            <div class="cmp-chords" id="shift-chords" hidden></div>
+          </div>
+
           <div class="tone-row" id="tone-row" hidden>
             <button id="btn-tone" class="small ghost">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
-              으뜸화음 들어 보기
+              <span id="tone-label">으뜸화음 들어 보기</span>
             </button>
           </div>
         </div>
@@ -258,9 +306,12 @@
           마이크로 듣기
         </button>
         <button id="btn-tab" class="when-idle">탭 소리 듣기</button>
-        <button id="btn-guide" class="when-idle wide">같은 곡 비교 (원곡 · 리메이크)</button>
+        <button id="btn-guide" class="when-idle">같은 곡 비교</button>
+        <button id="btn-file" class="when-idle">파일 분석</button>
         <button id="btn-reset" class="when-listening">새 곡으로 다시 분석</button>
         <button id="btn-stop" class="when-listening">정지</button>
+        <button id="btn-rec" class="when-listening wide"><i class="rec-dot" aria-hidden="true"></i><span id="rec-label">녹음 시작</span></button>
+        <input type="file" id="audio-file" accept="audio/*,video/webm,video/mp4,.mp3,.m4a,.wav,.webm,.ogg,.flac,.aac" hidden>
       </div>
 
       <section id="guide" class="card" hidden>
@@ -330,9 +381,14 @@
           <li>결과가 어색하면 "다른 후보"와 나란한조를 확인하고, "으뜸화음 들어 보기"로 귀로 맞춰 보세요. 틀렸다면 기록에서 키를 눌러 직접 고칠 수 있습니다.</li>
           <li>같은 곡의 두 버전을 연달아 틀면 자동으로 비교합니다. 곡 사이에 2~3초 조용한 구간이 없으면 "새 곡으로 다시 분석"을 눌러 구분해 주세요.</li>
           <li><b>같은 곡 비교</b>: 원곡과 리메이크의 같은 부분을 차례로 들려주면, 두 녹음의 음을 직접 맞춰 봐서 키 차이를 더 정확하게 잽니다.</li>
+          <li><b>키 옮기기</b>: − / + 를 누르면 반음 단위로 올리거나 내렸을 때의 키, 코드, 카포 위치를 보여 줍니다.</li>
+          <li><b>전조</b>: 곡 중간에 키가 바뀌면 신뢰도 아래에 띠로 표시합니다. 바뀐 키가 40초쯤 이어지고 음이 뚜렷하게 달라졌을 때만 표시하며, 시점은 대략적인 값입니다.</li>
+          <li><b>지금 코드</b>: 방금 들린 코드를 보여 줍니다. 장·단 3화음만 구분하는 참고용이라, 7화음이나 복잡한 코드는 가까운 3화음으로 나옵니다.</li>
+          <li><b>녹음</b>: 듣는 중에 "녹음 시작"을 누르면 그때부터의 소리를 파일로 저장합니다(최대 30분). 저장된 파일은 이 기기의 다운로드 폴더에 들어가며, 개인적으로 듣고 분석하는 용도로만 쓰세요.</li>
+          <li><b>파일 분석</b>: 녹음해 둔 파일이나 음원 파일을 골라 통째로 분석합니다. 브라우저가 열 수 있는 형식이어야 합니다.</li>
           <li>기록은 이 브라우저에만 보관됩니다. 다른 기기로 옮기려면 "기록 내보내기"로 파일을 만들고 그 기기에서 "가져오기"를 누르세요.</li>
           <li>키를 아는 곡 파일로 정확도를 재 보려면 <a href="test.html">정확도 시험</a> 페이지를 여세요.</li>
-          <li>소리는 이 기기 안에서만 분석하며 저장하거나 전송하지 않습니다.</li>
+          <li>소리와 파일은 이 기기 안에서만 분석하며 어디로도 전송하지 않습니다. 녹음 버튼을 눌렀을 때만 이 기기에 파일로 저장합니다.</li>
         </ul>
       </details>
 

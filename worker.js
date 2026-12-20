@@ -4,7 +4,7 @@ self.document = { currentScript: { src: new URL('vendor/essentia-wasm.web.js', s
 importScripts('vendor/essentia-wasm.web.js', 'vendor/essentia.js-core.js', 'engine.js');
 
 let engine = null;
-let song = null, songId = null; // 지금 누적 중인 곡
+let song = null, songId = null, songKey = null; // 지금 누적 중인 곡과 그 곡의 최근 판정
 
 EssentiaWASM({ locateFile: (file) => 'vendor/' + file })
   .then((wasm) => {
@@ -16,10 +16,16 @@ EssentiaWASM({ locateFile: (file) => 'vendor/' + file })
 const handlers = {
   // 듣는 중: 새로 들어온 소리를 현재 곡에 보태고 결과를 갱신한다.
   feed(m) {
-    if (m.id !== songId) { song = new engine.Song(m.sampleRate); songId = m.id; }
+    if (m.id !== songId) { song = new engine.Song(m.sampleRate); songId = m.id; songKey = null; }
     song.feed(m.samples);
+    // 최근 구간(window)이 함께 오지 않은 차례에는 가벼운 코드 판정만 돌려준다.
+    if (!m.window) {
+      postMessage({ type: 'chords', id: m.id, chords: song.seconds >= 3 ? song.chords(songKey) : null });
+      return;
+    }
     const r = song.result();
     if (!r) { postMessage({ type: 'idle' }); return; }
+    songKey = { pc: r.pc, minor: r.minor };
     postMessage({ type: 'result', id: m.id, ...r, bpm: engine.bpm(m.window, m.sampleRate) });
   },
 
@@ -29,6 +35,16 @@ const handlers = {
     const a = one(m.a), b = one(m.b);
     if (a.pc === undefined || b.pc === undefined) throw new Error('녹음이 너무 짧습니다.');
     postMessage({ type: 'compared', a, b, ...engine.transposition(m.a, m.b, m.sampleRate) });
+  },
+
+  // 파일 분석: 음원 파일 하나를 통째로 분석한다. 템포는 가운데 30초로 잰다.
+  analyze(m) {
+    const r = engine.keyOf(m.samples, m.sampleRate);
+    if (!r) throw new Error('음원이 너무 짧습니다.');
+    const winLen = Math.min(m.samples.length, Math.floor(m.sampleRate * 30));
+    const start = Math.floor((m.samples.length - winLen) / 2);
+    const bpm = engine.bpm(m.samples.subarray(start, start + winLen), m.sampleRate);
+    postMessage({ type: 'analyzed', n: m.n, ...r, bpm, duration: m.samples.length / m.sampleRate });
   },
 
   // 시험 페이지: 파일 하나를 예전 방식과 새 방식으로 각각 분석한다.

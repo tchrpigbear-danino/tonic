@@ -8,6 +8,16 @@ function createEngine(essentia) {
   const BASS_FRAME = 4096;
   const SCALE = [0, 2, 4, 5, 7, 9, 11];
   const FIFTH_MARGIN = 0.02; // 5도 이웃 키의 음계가 이만큼 더 잘 맞아야 결과를 바꾼다
+  // 전조 찾기: SEG_HOP초마다 직전 SEG_WIN초의 키를 따로 잰다.
+  const SEG_HOP = 10, SEG_WIN = 30, SEG_FIRST = 20;
+  const REGION_MIN_SEC = 15; // 이보다 짧은 구간은 전조로 치지 않는다
+  const REGION_MIN_RUN = 2; // 새 키가 이만큼 연속으로 나와야 전조로 본다
+  const REGION_MARGIN = 0.04; // 그 구간의 음이 새 키의 음계에 이만큼 더 잘 맞아야 한다 (실제 곡의 오탐은 0.02 이하였다)
+  // 코드 판정 (장·단 3화음만)
+  const CHORD_FRAMES = 36; // 최근 약 13초
+  const CHORD_MIN_SCORE = 0.62;
+  const CHORD_SILENCE = 0.004;
+  const scaleRootOf = (k) => (k.minor ? (k.pc + 3) % 12 : k.pc);
 
   // 음 분포 가운데 으뜸음 root인 장음계 구성음이 차지하는 비율
   function scaleFit(chroma, root) {
@@ -87,7 +97,13 @@ function createEngine(essentia) {
       this.bassCarry = new Float32Array(0);
       this.chroma = new Float64Array(12); // 곡 전체의 음 분포 (C 기준)
       this.chromaFrames = []; // 프레임별 음 분포. 최근 구간만 따로 볼 때 쓴다.
+      this.bassFrames = []; // 프레임별 베이스 음 분포 (C 기준, 최댓값 1)
+      this.levels = []; // 프레임별 음량
+      this.framesDropped = 0; // 너무 길어져 버린 앞쪽 프레임 수
       this.maxFrames = Math.floor(this.max / BASS_FRAME);
+      this.total = 0; // 지금까지 받은 전체 길이 (버린 앞부분 포함)
+      this.segments = []; // 구간별 키
+      this.nextSeg = SEG_FIRST;
     }
 
     get seconds() { return this.length / this.rate; }
@@ -102,6 +118,7 @@ function createEngine(essentia) {
       }
       this.audio.set(d, this.length);
       this.length += d.length;
+      this.total += d.length;
       if (this.length > this.max) { // 너무 길어지면 앞부분을 버린다
         this.audio.copyWithin(0, this.length - this.max, this.length);
         this.length = this.max;
@@ -122,7 +139,13 @@ function createEngine(essentia) {
         const pk = essentia.SpectralPeaks(sp, 0.00001, 260, 20, 40, 'magnitude', this.rate);
         const h = essentia.HPCP(pk.frequencies, pk.magnitudes, false, 500, 0, 260, false, 40, false, 'none', 440, this.rate, 12, 'cosine', 1).hpcp;
         const arr = essentia.vectorToArray(h);
-        for (let k = 0; k < 12; k++) this.bass[k] += arr[k];
+        const bf = new Float32Array(12);
+        let bmax = 0, energy = 0;
+        for (let k = 0; k < 12; k++) { this.bass[k] += arr[k]; if (arr[k] > bmax) bmax = arr[k]; }
+        if (bmax > 0) for (let pc = 0; pc < 12; pc++) bf[pc] = arr[(pc + 3) % 12] / bmax;
+        for (let i = pos; i < pos + BASS_FRAME; i++) energy += buf[i] * buf[i];
+        this.bassFrames.push(bf);
+        this.levels.push(Math.sqrt(energy / BASS_FRAME));
 
         const pk2 = essentia.SpectralPeaks(sp, 0.00001, 3500, 60, 60, 'magnitude', this.rate);
         const h2 = essentia.HPCP(pk2.frequencies, pk2.magnitudes, true, 500, 4, 3500, false, 60, false, 'unitMax', 440, this.rate, 12, 'cosine', 1).hpcp;
@@ -133,6 +156,9 @@ function createEngine(essentia) {
         if (this.chromaFrames.length > this.maxFrames) {
           const old = this.chromaFrames.shift();
           for (let pc = 0; pc < 12; pc++) this.chroma[pc] -= old[pc];
+          this.bassFrames.shift();
+          this.levels.shift();
+          this.framesDropped++;
         }
         frame.delete(); w.delete(); sp.delete(); pk.frequencies.delete(); pk.magnitudes.delete(); h.delete();
         pk2.frequencies.delete(); pk2.magnitudes.delete(); h2.delete();
@@ -143,14 +169,186 @@ function createEngine(essentia) {
     // HPCP는 A를 0번으로 두므로 C 기준 음이름 번호로 바꿔 읽는다.
     bassAt(pc) { return this.bass[(pc + 3) % 12]; }
 
-    result() {
-      if (this.seconds < 3) return null;
-      const whole = essentia.arrayToVector(this.audio.subarray(0, this.length));
+    // 곡 시작 기준 fromSec~toSec 구간의 음 분포
+    chromaBetween(fromSec, toSec) {
+      const acc = new Float64Array(12);
+      const a = Math.max(0, Math.floor((fromSec * this.rate) / BASS_FRAME) - this.framesDropped);
+      const b = Math.min(this.chromaFrames.length, Math.floor((toSec * this.rate) / BASS_FRAME) - this.framesDropped);
+      for (let j = a; j < b; j++) for (let pc = 0; pc < 12; pc++) acc[pc] += this.chromaFrames[j][pc];
+      return acc;
+    }
+
+    // fromSec~toSec 사이에서 음계가 oldFam에서 newFam으로 넘어가는 시점을 찾는다.
+    // 프레임마다 어느 음계에 더 잘 맞는지 보고, 앞쪽은 옛 음계·뒤쪽은 새 음계에 가장 잘 맞게 가르는 자리를 고른다.
+    changePoint(fromSec, toSec, oldFam, newFam) {
+      const perSec = this.rate / BASS_FRAME;
+      const a = Math.max(0, Math.floor(fromSec * perSec) - this.framesDropped);
+      const b = Math.min(this.chromaFrames.length, Math.floor(toSec * perSec) - this.framesDropped);
+      let total = 0;
+      const diff = [];
+      for (let j = a; j < b; j++) {
+        const d = scaleFit(this.chromaFrames[j], newFam) - scaleFit(this.chromaFrames[j], oldFam);
+        diff.push(d);
+        total += d;
+      }
+      let best = 0, bestScore = -Infinity, before = 0;
+      for (let i = 0; i <= diff.length; i++) {
+        const score = (total - before) - before; // 뒤쪽 합 - 앞쪽 합
+        if (score > bestScore) { bestScore = score; best = i; }
+        if (i < diff.length) before += diff[i];
+      }
+      return (a + best + this.framesDropped) / perSec;
+    }
+
+    // 아직 재지 않은 구간의 키를 잰다. 구간마다 한 번만 계산한다.
+    updateSegments() {
+      for (; this.nextSeg * this.rate <= this.total; this.nextSeg += SEG_HOP) this.addSegment(this.nextSeg);
+    }
+
+    // 곡 시작 기준 t초에서 끝나는 구간 하나의 키를 재서 보탠다.
+    addSegment(t) {
+      const dropped = this.total - this.length;
+      const from = Math.max(0, t - SEG_WIN);
+      const start = Math.floor(from * this.rate) - dropped;
+      const end = Math.min(this.length, Math.floor(t * this.rate) - dropped);
+      if (start < 0) return; // 이미 버린 앞부분
+      const v = essentia.arrayToVector(this.audio.subarray(start, end));
+      let key;
+      try {
+        key = keyExtract(v, PROFILES[0], this.rate, this.frameSize);
+      } finally {
+        v.delete();
+      }
+      key = correctFifth(key, this.chromaBetween(from, t)) || { pc: key.pc, minor: key.minor };
+      this.segments.push({ t, pc: key.pc, minor: key.minor });
+    }
+
+    // 음원이 끝났을 때 부른다. 마지막 자투리까지 구간으로 재서, 곡 끝의 전조를 놓치지 않게 한다.
+    finish() {
+      this.updateSegments();
+      const t = this.total / this.rate;
+      const last = this.segments.length ? this.segments[this.segments.length - 1].t : 0;
+      if (t >= SEG_FIRST && t - last >= 5) this.addSegment(t);
+    }
+
+    // 구간별 키를 묶어 "어느 시점부터 어떤 키"인지 정리한다. 나란한조는 같은 키로 본다.
+    // 새 키가 연속으로 나오고, 그 구간의 음이 새 음계에 뚜렷이 더 잘 맞을 때만 전조로 인정한다.
+    regions(mainKey) {
+      const runs = [];
+      this.segments.forEach((s, i) => {
+        const fam = scaleRootOf(s);
+        const last = runs[runs.length - 1];
+        if (last && last.fam === fam) { last.to = i; last.n++; }
+        else runs.push({ fam, from: i, to: i, n: 1 });
+      });
+      const out = [];
+      for (const run of runs) {
+        if (run.n < REGION_MIN_RUN) continue;
+        const prev = out[out.length - 1];
+        if (prev && prev.fam === run.fam) continue;
+        const first = this.segments[run.from], last = this.segments[run.to];
+        let start = Math.max(0, first.t - SEG_WIN / 2);
+        if (prev) {
+          const c = this.chromaBetween(start, last.t);
+          if (scaleFit(c, run.fam) - scaleFit(c, prev.fam) < REGION_MARGIN) continue;
+          start = this.changePoint(Math.max(prev.t, prev.lastT - SEG_WIN), first.t, prev.fam, run.fam);
+        }
+        out.push({ fam: run.fam, t: prev ? start : 0, lastT: last.t });
+      }
+
+      // 구간의 경계가 정해졌으면, 그 안에서 가장 자주 나온 키로 이름을 다시 붙인다.
+      // 경계 직후에는 5도 이웃 키로 잘못 잡히는 일이 있어서, 5도 이웃끼리만 다수결로 바로잡는다.
+      const center = (s) => s.t - SEG_WIN / 2;
+      const within = (r, i, s) => center(s) >= r.t && (i + 1 >= out.length || center(s) < out[i + 1].t);
+      out.forEach((r, i) => {
+        const votes = new Map();
+        for (const s of this.segments) {
+          if (!within(r, i, s)) continue;
+          const f = scaleRootOf(s), d = (f - r.fam + 12) % 12;
+          if (d === 0 || d === 5 || d === 7) votes.set(f, (votes.get(f) || 0) + 1);
+        }
+        let bestFam = r.fam, bestCount = votes.get(r.fam) || 0;
+        for (const [f, n] of votes) if (n > bestCount) { bestFam = f; bestCount = n; }
+        r.fam = bestFam;
+      });
+
+      const result = [];
+      out.forEach((r, i) => {
+        const prev = result[result.length - 1];
+        if (prev && prev.fam === r.fam) return;
+        // 장조·단조는 곡 전체 결과와 같은 음계면 그쪽을, 아니면 구간에서 더 많이 나온 쪽을 따른다.
+        let minors = 0, count = 0;
+        for (const s of this.segments) {
+          if (!within(r, i, s) || scaleRootOf(s) !== r.fam) continue;
+          count++;
+          if (s.minor) minors++;
+        }
+        let minor = minors * 2 > count;
+        if (mainKey && scaleRootOf(mainKey) === r.fam) minor = mainKey.minor;
+        result.push({ fam: r.fam, t: r.t, pc: minor ? (r.fam + 9) % 12 : r.fam, minor });
+      });
+      return result.map((r) => ({ t: r.t, pc: r.pc, minor: r.minor }));
+    }
+
+    // 프레임 하나의 코드. 음 분포를 장·단 3화음 틀에 대어 보고, 베이스 음과 지금 키에 속한 코드에 가산점을 준다.
+    chordAt(j, key) {
+      if (this.levels[j] < CHORD_SILENCE) return null;
+      const c = new Float32Array(12);
+      let norm = 0;
+      for (let pc = 0; pc < 12; pc++) {
+        c[pc] = this.chromaFrames[j][pc] + (j > 0 ? 0.5 * this.chromaFrames[j - 1][pc] : 0);
+        norm += c[pc] * c[pc];
+      }
+      if (norm === 0) return null;
+      norm = Math.sqrt(norm * 3);
+      const bass = this.bassFrames[j];
+      const fam = key ? scaleRootOf(key) : -1;
+      let best = null, bestScore = 0;
+      for (let root = 0; root < 12; root++) {
+        for (const minor of [false, true]) {
+          let score = (c[root] + c[(root + (minor ? 3 : 4)) % 12] + c[(root + 7) % 12]) / norm;
+          if (score < CHORD_MIN_SCORE) continue;
+          score += 0.12 * bass[root];
+          if (fam >= 0) {
+            const deg = (root - fam + 12) % 12;
+            if (minor ? (deg === 2 || deg === 4 || deg === 9) : (deg === 0 || deg === 5 || deg === 7)) score += 0.04;
+          }
+          if (score > bestScore) { bestScore = score; best = { pc: root, minor }; }
+        }
+      }
+      return best;
+    }
+
+    // 최근에 울린 코드들. 두 프레임(약 0.7초) 이상 이어진 것만 센다.
+    chords(key) {
+      const n = this.chromaFrames.length;
+      const runs = [];
+      for (let j = Math.max(0, n - CHORD_FRAMES); j < n; j++) {
+        const ch = this.chordAt(j, key);
+        const id = ch ? ch.pc + (ch.minor ? 'm' : 'M') : '';
+        const last = runs[runs.length - 1];
+        if (last && last.id === id) last.n++;
+        else runs.push({ id, ch, n: 1 });
+      }
+      const recent = [];
+      for (const run of runs) {
+        if (!run.ch || run.n < 2) continue;
+        const prev = recent[recent.length - 1];
+        if (prev && prev.pc === run.ch.pc && prev.minor === run.ch.minor) continue;
+        recent.push(run.ch);
+      }
+      const tail = runs[runs.length - 1];
+      return { now: tail && tail.ch && tail.n >= 2 ? tail.ch : null, recent: recent.slice(-6) };
+    }
+
+    // 음원의 from~to 표본 구간을 네 가지 기준으로 판정해 투표한다. chroma는 같은 구간의 음 분포.
+    vote(from, to, chroma) {
+      const vec = essentia.arrayToVector(this.audio.subarray(from, to));
       let votes;
       try {
-        votes = PROFILES.map((p) => keyExtract(whole, p, this.rate, this.frameSize));
+        votes = PROFILES.map((p) => keyExtract(vec, p, this.rate, this.frameSize));
       } finally {
-        whole.delete();
+        vec.delete();
       }
 
       const tally = new Map();
@@ -170,7 +368,7 @@ function createEngine(essentia) {
       let key = { pc: winner.pc, minor: winner.minor };
       let strength = (winner.sum / winner.count) * (winner.count / PROFILES.length);
       let agree = winner.count;
-      const fixed = correctFifth(key, this.chroma);
+      const fixed = correctFifth(key, chroma);
       if (fixed) {
         key = fixed;
         const backing = tally.get(fixed.pc + (fixed.minor ? 'm' : 'M'));
@@ -182,6 +380,12 @@ function createEngine(essentia) {
         ? { pc: winner.pc, minor: winner.minor }
         : ranked.find((c) => !(c.pc === key.pc && c.minor === key.minor));
       const alt = other ? { pc: other.pc, minor: other.minor } : null;
+      return { key, strength, agree, corrected: !!fixed, alt };
+    }
+
+    result() {
+      if (this.seconds < 3) return null;
+      let main = this.vote(0, this.length, this.chroma);
 
       // 최근 30초만 따로 본 결과. 곡이 바뀌었는지 짐작하는 데 쓴다.
       let recent = null;
@@ -199,16 +403,44 @@ function createEngine(essentia) {
         recent = correctFifth(recent, recentChroma) || recent;
       }
 
+      this.updateSegments();
+      let regions = this.regions(main.key);
+      // 곡 중간에 키가 바뀌면 전체를 한꺼번에 본 결과가 흐려진다. 구간마다 따로 판정해 이름을 붙이고,
+      // 가장 긴 구간의 결과를 대표 키로 삼는다. (구간별 키는 기준 하나로 잰 것이라 5도 이웃으로 틀릴 수 있다.)
+      if (regions.length > 1) {
+        const totalSec = this.total / this.rate, droppedSec = (this.total - this.length) / this.rate;
+        const labelled = [];
+        regions.forEach((r, i) => {
+          const end = i + 1 < regions.length ? regions[i + 1].t : totalSec;
+          // 두 키가 섞여 들리는 경계에서 잠깐 다른 키로 잡힌 짧은 토막은 버린다.
+          if (end - r.t < REGION_MIN_SEC) return;
+          const a = Math.max(0, Math.floor((r.t - droppedSec) * this.rate));
+          const b = Math.min(this.length, Math.floor((end - droppedSec) * this.rate));
+          const v = b - a >= this.rate * SEG_FIRST ? this.vote(a, b, this.chromaBetween(r.t, end)) : null;
+          const key = v ? v.key : { pc: r.pc, minor: r.minor };
+          const prev = labelled[labelled.length - 1];
+          if (prev && scaleRootOf(prev) === scaleRootOf(key)) { prev.len += end - r.t; return; }
+          labelled.push({ t: r.t, pc: key.pc, minor: key.minor, len: end - r.t, v });
+        });
+        if (labelled.length > 1) {
+          const longest = labelled.filter((r) => r.v).sort((x, y) => y.len - x.len)[0];
+          if (longest) main = longest.v;
+        }
+        regions = labelled.map((r) => ({ t: r.t, pc: r.pc, minor: r.minor }));
+      }
+
       return {
-        pc: key.pc,
-        minor: key.minor,
-        strength,
-        agree,
+        pc: main.key.pc,
+        minor: main.key.minor,
+        strength: main.strength,
+        agree: main.agree,
         total: PROFILES.length,
-        corrected: !!fixed, // 음계를 보고 5도 이웃 키로 고쳤는지
-        alt,
+        corrected: main.corrected, // 음계를 보고 5도 이웃 키로 고쳤는지
+        alt: main.alt,
         seconds: this.seconds,
         recent,
+        regions,
+        chords: this.chords(main.key),
       };
     }
   }
@@ -228,6 +460,7 @@ function createEngine(essentia) {
   function keyOf(samples, sampleRate) {
     const song = new Song(sampleRate);
     song.feed(samples);
+    song.finish();
     return song.result();
   }
 

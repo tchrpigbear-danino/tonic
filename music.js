@@ -61,6 +61,15 @@ const Music = (() => {
     }));
   }
 
+  // 들린 코드 하나를 그 키의 표기로 적는다. 키에 속한 코드면 로마 숫자도 함께 돌려준다.
+  function chordLabel(ch, k) {
+    const name = pretty(noteName(ch.pc, k)) + (ch.minor ? 'm' : '');
+    const hit = chords(k).find((c) => c.name === name);
+    return { name, roman: hit ? hit.roman : '' };
+  }
+
+  const transpose = (k, n) => ({ pc: (((k.pc + n) % 12) + 12) % 12, minor: k.minor });
+
   // 5도권 위치(나란한 단조는 장조와 같은 칸)에 따라 색상을 정한다.
   const wheelIndex = (k) => FIFTHS.indexOf(k.minor ? (k.pc + 3) % 12 : k.pc);
   const hue = (k) => (250 + wheelIndex(k) * 30) % 360;
@@ -147,5 +156,5 @@ const Music = (() => {
     });
   }
 
-  return { pretty, tonic, label, korean, relative, signature, scale, chords, hue, buildWheel, markWheel, playTonic };
+  return { pretty, tonic, label, korean, relative, signature, scale, chords, chordLabel, transpose, hue, buildWheel, markWheel, playTonic };
 })();
