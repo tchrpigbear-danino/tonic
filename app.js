@@ -36,7 +36,7 @@ let pending = [], songSamples = 0; // 아직 분석 엔진에 보내지 않은 �
 let drift = 0; // 최근 구간의 키가 곡 전체 결과와 연속으로 어긋난 횟수
 let workerReady = false;
 
-const worker = new Worker('worker.js');
+const worker = new Worker('worker.js?v=2');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { workerReady = true; return; }
@@ -108,7 +108,7 @@ async function start(s) {
   await stop();
   stream = s;
   ctx = new AudioContext();
-  await ctx.audioWorklet.addModule('recorder-worklet.js');
+  await ctx.audioWorklet.addModule('recorder-worklet.js?v=2');
   ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
   clearBuffer();
 
