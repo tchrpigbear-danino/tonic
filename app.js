@@ -158,10 +158,11 @@ async function openAudio(noSink) {
 // (블루투스 기기가 끊겼을 때 등) 출력 장치 없이 다시 열어 보고, 그래도 안 되면 멈추고 알린다.
 async function recoverAudio() {
   const old = ctx;
-  if (old.state === 'suspended') {
+  if (old.state !== 'running') { // 일시정지·중단 상태면 먼저 깨워 본다
     await old.resume().catch(() => {});
-    audioStartedAt = performance.now();
-    if (ctx !== old || old.currentTime > 0.05) return;
+    await new Promise((r) => setTimeout(r, 500));
+    if (ctx !== old) return; // 그 사이 정지했다
+    if (old.currentTime > 0.05) return; // 살아났다
   }
   if (audioFallback) {
     await stop();
