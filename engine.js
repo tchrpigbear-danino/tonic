@@ -106,7 +106,9 @@ function createEngine(essentia) {
       this.nextSeg = SEG_FIRST;
     }
 
-    get seconds() { return this.length / this.rate; }
+    get seconds() { return this.length / this.rate; } // 지금 들고 있는 길이 (최대 10분)
+    get elapsed() { return this.total / this.rate; } // 곡 시작부터 지난 시간
+    get droppedSec() { return (this.total - this.length) / this.rate; } // 너무 길어져 버린 앞부분
 
     feed(samples) {
       const d = this.decimate(samples);
@@ -234,6 +236,9 @@ function createEngine(essentia) {
     // 구간별 키를 묶어 "어느 시점부터 어떤 키"인지 정리한다. 나란한조는 같은 키로 본다.
     // 새 키가 연속으로 나오고, 그 구간의 음이 새 음계에 뚜렷이 더 잘 맞을 때만 전조로 인정한다.
     regions(mainKey) {
+      // 10분을 넘겨 앞부분의 소리를 버렸다면, 그 부분에 걸친 구간도 함께 버린다.
+      const droppedSec = this.droppedSec;
+      if (droppedSec > 0) this.segments = this.segments.filter((s) => Math.max(0, s.t - SEG_WIN) >= droppedSec);
       const runs = [];
       this.segments.forEach((s, i) => {
         const fam = scaleRootOf(s);
@@ -253,7 +258,7 @@ function createEngine(essentia) {
           if (scaleFit(c, run.fam) - scaleFit(c, prev.fam) < REGION_MARGIN) continue;
           start = this.changePoint(Math.max(prev.t, prev.lastT - SEG_WIN), first.t, prev.fam, run.fam);
         }
-        out.push({ fam: run.fam, t: prev ? start : 0, lastT: last.t });
+        out.push({ fam: run.fam, t: prev ? start : droppedSec, lastT: last.t });
       }
 
       // 구간의 경계가 정해졌으면, 그 안에서 가장 자주 나온 키로 이름을 다시 붙인다.
@@ -408,7 +413,7 @@ function createEngine(essentia) {
       // 곡 중간에 키가 바뀌면 전체를 한꺼번에 본 결과가 흐려진다. 구간마다 따로 판정해 이름을 붙이고,
       // 가장 긴 구간의 결과를 대표 키로 삼는다. (구간별 키는 기준 하나로 잰 것이라 5도 이웃으로 틀릴 수 있다.)
       if (regions.length > 1) {
-        const totalSec = this.total / this.rate, droppedSec = (this.total - this.length) / this.rate;
+        const totalSec = this.elapsed, droppedSec = this.droppedSec;
         const labelled = [];
         regions.forEach((r, i) => {
           const end = i + 1 < regions.length ? regions[i + 1].t : totalSec;
@@ -437,7 +442,7 @@ function createEngine(essentia) {
         total: PROFILES.length,
         corrected: main.corrected, // 음계를 보고 5도 이웃 키로 고쳤는지
         alt: main.alt,
-        seconds: this.seconds,
+        seconds: this.elapsed,
         recent,
         regions,
         chords: this.chords(main.key),
@@ -482,13 +487,14 @@ function createEngine(essentia) {
     const acc = new Float64Array(BINS);
     const n = frames.size();
     for (let i = 0; i < n; i++) {
-      const w = essentia.Windowing(frames.get(i), true, 4096, 'blackmanharris62').frame;
+      const fr = frames.get(i); // 복사본이라 직접 지워야 한다
+      const w = essentia.Windowing(fr, true, 4096, 'blackmanharris62').frame;
       const sp = essentia.Spectrum(w, 4096).spectrum;
       const pk = essentia.SpectralPeaks(sp, 0.00001, 3500, 60, 60, 'magnitude', sampleRate);
       const h = essentia.HPCP(pk.frequencies, pk.magnitudes, true, 500, 4, 3500, false, 60, false, 'unitMax', 440, sampleRate, BINS, 'cosine', 1).hpcp;
       const arr = essentia.vectorToArray(h);
       for (let k = 0; k < BINS; k++) acc[k] += arr[k];
-      w.delete(); sp.delete(); pk.frequencies.delete(); pk.magnitudes.delete(); h.delete();
+      fr.delete(); w.delete(); sp.delete(); pk.frequencies.delete(); pk.magnitudes.delete(); h.delete();
     }
     frames.delete();
     return acc;

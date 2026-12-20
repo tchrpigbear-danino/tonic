@@ -8,19 +8,22 @@ SRC="${SYNC_SRC:-/var/lib/tonic/src}"
 WEB="${SYNC_WEB:-/usr/share/nginx/html}"
 HEADERS_CONF="${SYNC_HEADERS_CONF:-/etc/nginx/headers.conf}"
 SITE_CONF="${SYNC_SITE_CONF:-/etc/nginx/conf.d/default.conf}"
+APPLIED="${SYNC_APPLIED:-$(dirname "$SRC")/applied}"
 
 log() { echo "[sync] $*"; }
 
 # 가져온 파일을 웹 폴더에 반영한다. 파일마다 임시 이름으로 복사한 뒤 바꿔치기한다.
 apply() {
-  for f in "$SRC"/*.html "$SRC"/*.js; do
+  # 저장소에 링크 파일이 들어 있으면 서버 안의 다른 파일이 노출될 수 있으므로 통째로 거부한다.
+  if [ -n "$(find "$SRC" -path "$SRC/.git" -prune -o -type l -print | head -n 1)" ]; then
+    log "repository contains symlinks, refusing to apply"
+    return 1
+  fi
+  for f in "$SRC"/*.html "$SRC"/*.js "$SRC/manifest.json"; do
     [ -f "$f" ] || continue
     name=$(basename "$f")
-    cp "$f" "$WEB/.$name.new" && mv "$WEB/.$name.new" "$WEB/$name"
+    cp "$f" "$WEB/.$name.new" && mv "$WEB/.$name.new" "$WEB/$name" || return 1
   done
-  if [ -f "$SRC/manifest.json" ]; then
-    cp "$SRC/manifest.json" "$WEB/.manifest.json.new" && mv "$WEB/.manifest.json.new" "$WEB/manifest.json"
-  fi
   for d in vendor icons; do
     [ -d "$SRC/$d" ] || continue
     rm -rf "$WEB/.$d.new" "$WEB/.$d.old"
@@ -47,19 +50,33 @@ apply() {
   fi
 }
 
+# 가져온 커밋을 반영하고, 성공했을 때만 그 커밋을 "반영함"으로 적어 둔다.
+# 복사가 중간에 실패하면 표시가 남지 않아 다음 차례에 다시 시도한다.
+apply_head() {
+  head=$(git -C "$SRC" rev-parse HEAD) || return 1
+  [ "$head" = "$(cat "$APPLIED" 2>/dev/null)" ] && return 0
+  if apply; then
+    echo "$head" > "$APPLIED"
+    log "now serving $(git -C "$SRC" rev-parse --short HEAD)"
+  else
+    log "apply failed, will retry"
+    return 1
+  fi
+}
+
 sync_once() {
   if [ ! -d "$SRC/.git" ]; then
     rm -rf "$SRC"
     git clone -q --depth 1 --branch "$BRANCH" "$REPO_URL" "$SRC" || { log "clone failed"; return 1; }
-    apply && log "now serving $(git -C "$SRC" rev-parse --short HEAD)"
+    apply_head
     return
   fi
-  old=$(git -C "$SRC" rev-parse HEAD)
-  git -C "$SRC" fetch -q --depth 1 origin "$BRANCH" || { log "fetch failed"; return 1; }
-  new=$(git -C "$SRC" rev-parse FETCH_HEAD)
-  [ "$old" = "$new" ] && return 0
-  git -C "$SRC" reset -q --hard FETCH_HEAD || return 1
-  apply && log "now serving $(git -C "$SRC" rev-parse --short HEAD)"
+  if git -C "$SRC" fetch -q --depth 1 origin "$BRANCH"; then
+    [ "$(git -C "$SRC" rev-parse HEAD)" = "$(git -C "$SRC" rev-parse FETCH_HEAD)" ] || git -C "$SRC" reset -q --hard FETCH_HEAD || return 1
+  else
+    log "fetch failed"
+  fi
+  apply_head
 }
 
 if [ "$1" = "once" ]; then sync_once; exit $?; fi

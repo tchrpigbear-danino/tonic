@@ -3,7 +3,7 @@ const MIN_SEC = 6; // 첫 결과를 내기 전 최소 수집 시간
 const ANALYZE_EVERY_MS = 1000; // 코드 표시는 1초마다
 const FULL_EVERY_MS = 2000; // 키·BPM 판정은 2초마다
 const REC_MAX_MIN = 30; // 녹음 한 번의 최대 길이
-const FILE_MAX_MB = 300;
+const FILE_MAX_MB = 80; // 압축 음원은 풀면 수십 배로 커져서, 너무 큰 파일은 브라우저가 감당하지 못한다
 const SILENCE_RMS = 0.003;
 const SILENCE_RESET_SEC = 2.5; // 이만큼 조용하면 곡이 바뀐 것으로 보고 초기화
 
@@ -34,12 +34,14 @@ let ring = null, writePos = 0, filled = 0;
 let silentSamples = 0, timer = null, busy = false, epoch = 0;
 let pending = [], songSamples = 0; // 아직 분석 엔진에 보내지 않은 소리, 이번 곡에서 모은 전체 길이
 let drift = 0; // 최근 구간의 키가 곡 전체 결과와 연속으로 어긋난 횟수
-let workerReady = false;
+let workerReady = false, workerFailed = false;
+let beginSeq = 0; // 시작 요청 번호. 권한을 묻는 사이 취소하거나 다시 누르면 앞선 요청을 버린다.
 
 const worker = new Worker('worker.js?v=2');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { workerReady = true; return; }
+  if (m.type === 'error' && m.source === 'init') { engineFailed(m.message); return; }
   if (m.type === 'compared') { finishGuide(m); return; }
   if (m.type === 'error' && m.source === 'compare') { failGuide(m.message); return; }
   if (m.type === 'analyzed') { finishFile(m); return; }
@@ -49,7 +51,15 @@ worker.onmessage = (e) => {
   if (m.type === 'result' && m.id === epoch && ctx) showResult(m);
   if (m.type === 'chords' && m.id === epoch && ctx) showChords(m.chords);
 };
-worker.onerror = (e) => setStatus('분석 엔진을 불러오지 못했습니다: ' + e.message, 'error');
+worker.onerror = (e) => engineFailed(e.message);
+
+// 분석 엔진을 불러오지 못하면 듣기를 멈추고 알린다. 그대로 두면 소리만 쌓이고 결과가 나오지 않는다.
+function engineFailed(message) {
+  if (workerReady) { console.error(message); return; } // 실행 중의 오류는 요청별로 처리한다
+  workerFailed = true;
+  if (guide) closeGuide();
+  stop().then(() => setStatus('분석 엔진을 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.', 'error'));
+}
 
 if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
   el.tab.disabled = true;
@@ -81,6 +91,8 @@ function setLevel(v) {
 }
 
 async function begin(kind) {
+  if (workerFailed) { setStatus('분석 엔진을 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.', 'error'); return; }
+  const seq = ++beginSeq;
   try {
     let s;
     if (kind === 'mic') {
@@ -91,10 +103,12 @@ async function begin(kind) {
       s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
       if (s.getAudioTracks().length === 0) {
         s.getTracks().forEach((t) => t.stop());
-        setStatus('소리가 공유되지 않았습니다. 공유 창에서 "Chrome 탭"을 고르고 "탭 오디오도 공유"를 켜 주세요.', 'error');
+        setStatus('소리가 공유되지 않았습니다. Chrome이나 Edge에서 공유 창의 "Chrome 탭"을 고르고 "탭 오디오도 공유"를 켜 주세요.', 'error');
         return;
       }
     }
+    // 권한을 기다리는 사이 취소했거나 다시 눌렀다면 이 소리는 쓰지 않는다.
+    if (seq !== beginSeq) { s.getTracks().forEach((t) => t.stop()); return; }
     await start(s);
     if (guide) { guide.step = 1; renderGuide(); setStatus('원곡을 듣는 중입니다.'); }
   } catch (err) {
@@ -107,17 +121,22 @@ async function begin(kind) {
 async function start(s) {
   await stop();
   stream = s;
-  ctx = new AudioContext();
-  await ctx.audioWorklet.addModule('recorder-worklet.js?v=2');
-  ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
-  clearBuffer();
+  try {
+    ctx = new AudioContext();
+    await ctx.audioWorklet.addModule('recorder-worklet.js?v=2');
+    ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
+    clearBuffer();
 
-  source = ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
-  node = new AudioWorkletNode(ctx, 'recorder', { numberOfInputs: 1, numberOfOutputs: 1 });
-  node.port.onmessage = (e) => onChunk(e.data);
-  const mute = ctx.createGain();
-  mute.gain.value = 0; // 스피커로 다시 내보내지 않는다
-  source.connect(node).connect(mute).connect(ctx.destination);
+    source = ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+    node = new AudioWorkletNode(ctx, 'recorder', { numberOfInputs: 1, numberOfOutputs: 1 });
+    node.port.onmessage = (e) => onChunk(e.data);
+    const mute = ctx.createGain();
+    mute.gain.value = 0; // 스피커로 다시 내보내지 않는다
+    source.connect(node).connect(mute).connect(ctx.destination);
+  } catch (err) {
+    await stop(); // 마이크와 오디오 장치를 켜 둔 채로 남기지 않는다
+    throw err;
+  }
 
   stream.getAudioTracks()[0].addEventListener('ended', () => stop('공유가 끝났습니다.'));
   timer = setInterval(analyze, ANALYZE_EVERY_MS);
@@ -127,6 +146,7 @@ async function start(s) {
 }
 
 async function stop(message) {
+  beginSeq++;
   if (timer) clearInterval(timer);
   timer = null;
   finishRecording(); // 녹음 중이었다면 여기까지를 파일로 저장한다
@@ -460,7 +480,24 @@ function setTab(name) {
   renderLists();
 }
 
+// 곡 이름을 입력하는 중에 목록을 다시 그리면 커서와 한글 조합이 끊긴다. 입력이 끝날 때까지 미룬다.
+let renderDeferred = false;
+const typingInLists = () => {
+  const a = document.activeElement;
+  return !!(a && a.tagName === 'INPUT' && a.type === 'text' && a.closest('.records'));
+};
+document.addEventListener('focusout', () => {
+  if (!renderDeferred) return;
+  setTimeout(() => {
+    if (!renderDeferred || typingInLists()) return;
+    renderLists();
+    renderCompare();
+  }, 0);
+});
+
 function renderLists() {
+  if (typingInLists()) { renderDeferred = true; return; }
+  renderDeferred = false;
   selection = selection.filter(findRecord);
   rl.history.replaceChildren(...store.history.map((r) => recordRow(r, 'history')));
   rl.saved.replaceChildren(...store.saved.map((r) => recordRow(r, 'saved')));
@@ -849,8 +886,8 @@ function saveRecording(chunks, type, startedAt) {
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  setStatus(`녹음을 저장했습니다: ${name}. "파일 분석"으로 다시 불러와 분석할 수 있습니다.`);
+  setTimeout(() => URL.revokeObjectURL(url), 120000); // 저장 여부를 묻는 브라우저가 있어 넉넉히 기다린다
+  setStatus(`녹음 파일을 내보냈습니다: ${name}. 다운로드 폴더를 확인하세요. "파일 분석"으로 다시 불러와 분석할 수 있습니다.`);
 }
 
 // 파일 분석: 녹음해 둔 파일이나 음원 파일을 골라 통째로 분석한다.
@@ -864,7 +901,7 @@ el.audioFile.onchange = async () => {
   if (file.size > FILE_MAX_MB * 1024 * 1024) { setStatus(`파일이 너무 큽니다. ${FILE_MAX_MB}MB 이하만 분석할 수 있습니다.`, 'error'); return; }
   await stop();
   clearBuffer();
-  const job = fileJob = { n: ++fileSeq, name: file.name.replace(/\.[^.]+$/, '') };
+  const job = fileJob = { n: ++fileSeq, name: file.name.replace(/\.[^.]+$/, '').slice(0, 200) };
   setStatus(`"${file.name}"을(를) 읽는 중…`);
   try {
     const decoder = new OfflineAudioContext(1, 1, 44100);
@@ -881,7 +918,7 @@ el.audioFile.onchange = async () => {
     worker.postMessage({ type: 'analyze', n: job.n, samples, sampleRate: audio.sampleRate }, [samples.buffer]);
   } catch (_) {
     if (fileJob === job) fileJob = null;
-    setStatus('이 파일은 읽지 못했습니다. 이 브라우저가 지원하지 않는 형식일 수 있습니다.', 'error');
+    setStatus('이 파일은 읽지 못했습니다. 이 브라우저가 지원하지 않는 형식이거나 너무 긴 음원일 수 있습니다.', 'error');
   }
 };
 

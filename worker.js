@@ -11,7 +11,7 @@ EssentiaWASM({ locateFile: (file) => 'vendor/' + file })
     engine = createEngine(new Essentia(wasm));
     postMessage({ type: 'ready' });
   })
-  .catch((err) => postMessage({ type: 'error', message: String(err) }));
+  .catch((err) => postMessage({ type: 'error', source: 'init', message: String(err) }));
 
 const handlers = {
   // 듣는 중: 새로 들어온 소리를 현재 곡에 보태고 결과를 갱신한다.
@@ -41,8 +41,10 @@ const handlers = {
   analyze(m) {
     const r = engine.keyOf(m.samples, m.sampleRate);
     if (!r) throw new Error('음원이 너무 짧습니다.');
-    const winLen = Math.min(m.samples.length, Math.floor(m.sampleRate * 30));
-    const start = Math.floor((m.samples.length - winLen) / 2);
+    // 키는 마지막 10분으로 재므로, 템포도 그 범위의 가운데 30초로 잰다.
+    const used = Math.min(m.samples.length, Math.floor(m.sampleRate * 600));
+    const winLen = Math.min(used, Math.floor(m.sampleRate * 30));
+    const start = m.samples.length - used + Math.floor((used - winLen) / 2);
     const bpm = engine.bpm(m.samples.subarray(start, start + winLen), m.sampleRate);
     postMessage({ type: 'analyzed', n: m.n, ...r, bpm, duration: m.samples.length / m.sampleRate });
   },
