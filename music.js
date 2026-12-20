@@ -2,7 +2,7 @@
 // 키는 { pc: 0~11 (C=0), minor: true|false } 모양으로 다룬다.
 
 const MAJOR_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
-const MINOR_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
+const MINOR_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
 const CAMELOT_MAJOR = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
 const CAMELOT_MINOR = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
 
@@ -10,7 +10,7 @@ const Music = (() => {
   const FIFTHS = [0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5]; // 5도권 순서의 장조 으뜸음
   // 조표 개수: 양수는 샵, 음수는 플랫 (위 이름 표기를 따른다)
   const SIG_MAJOR = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5];
-  const SIG_MINOR = [-3, 4, -1, -6, 1, -4, 3, -2, 5, 0, -5, 2];
+  const SIG_MINOR = [-3, 4, -1, 6, 1, -4, 3, -2, 5, 0, -5, 2];
   const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const SHARP_ORDER = ['F', 'C', 'G', 'D', 'A', 'E', 'B'];
