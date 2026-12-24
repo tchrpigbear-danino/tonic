@@ -15,7 +15,7 @@ try { answers = JSON.parse(localStorage.getItem(ANSWERS_KEY)) || {}; } catch (_)
 let queue = [], running = false, engineReady = false;
 const waiting = new Map(); // 워커에 보낸 작업의 결과를 기다리는 곳
 
-const worker = new Worker('worker.js?v=2');
+const worker = new Worker('worker.js?v=3');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { engineReady = true; pump(); return; }
@@ -132,7 +132,59 @@ function resultCell(item, method) {
   const right = got.pc === item.expected.pc && got.minor === item.expected.minor;
   td.append(make('span', right ? 'ok' : 'bad', (right ? '✓ ' : '✗ ') + keyText(got)));
   if (!right) td.append(make('span', 'why', ' · ' + errorKind(item.expected, got)));
+  if (method === 'whole') td.append(make('span', 'detail', detailText(got)));
   return td;
+}
+
+// 곡 전체 결과에 딸린 정보: 신뢰도, 기준 일치 수, 튜닝, 다른 후보, 전조
+function detailText(r) {
+  const parts = [`신뢰도 ${Math.round(r.strength * 100)}%`, r.corrected ? '5도 보정' : `기준 ${r.agree}/${r.total}`];
+  if (r.tuning && Math.abs(r.tuning.cents) >= 10) parts.push(`튜닝 ${r.tuning.cents > 0 ? '+' : '−'}${Math.abs(r.tuning.cents)}센트`);
+  if (r.alt) parts.push('다른 후보 ' + keyText(r.alt));
+  if (r.regions && r.regions.length > 1) parts.push('전조 ' + r.regions.map(keyText).join(' → '));
+  return parts.join(' · ');
+}
+
+const isRight = (expected, got) => got.pc === expected.pc && got.minor === expected.minor;
+
+// 곡 전체 방식의 결과를 유형별로 정리한다: 어떤 식으로 틀리는지, 신뢰도 표시가 믿을 만한지.
+function breakdownText(scored) {
+  const rows = scored.filter((i) => i.results.whole);
+  if (!rows.length) return '';
+  const wrong = rows.filter((i) => !isRight(i.expected, i.results.whole));
+  const lines = [];
+  if (wrong.length) {
+    const kinds = {};
+    for (const i of wrong) { const k = errorKind(i.expected, i.results.whole); kinds[k] = (kinds[k] || 0) + 1; }
+    lines.push('곡 전체 방식이 틀린 유형: ' + Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}곡`).join(' · '));
+    const altRight = wrong.filter((i) => i.results.whole.alt && isRight(i.expected, i.results.whole.alt)).length;
+    if (altRight) lines.push(`틀린 곡 중 "다른 후보"가 정답이었던 곡: ${altRight}곡`);
+  } else {
+    lines.push('곡 전체 방식은 모두 맞혔습니다.');
+  }
+  const levels = [['높음', 0.75, 2], ['보통', 0.6, 0.75], ['낮음', -1, 0.6]].map(([label, lo, hi]) => {
+    const g = rows.filter((i) => i.results.whole.strength >= lo && i.results.whole.strength < hi);
+    return g.length ? `${label} ${g.filter((i) => isRight(i.expected, i.results.whole)).length}/${g.length}` : null;
+  }).filter(Boolean);
+  lines.push('신뢰도 표시별 적중: ' + levels.join(' · '));
+  return lines.join('\n');
+}
+
+// 복사해서 전달할 수 있는 결과 요약. 파일 이름과 판정값만 담는다.
+function reportText(scored) {
+  const lines = ['파일\t정답\t곡 전체\t판정\t신뢰도\t일치\t튜닝(센트)\t다른 후보\t같은 30초\t예전 방식\t전조'];
+  for (const i of scored) {
+    const w = i.results.whole;
+    if (!w) continue;
+    lines.push([
+      i.name, keyText(i.expected), keyText(w), isRight(i.expected, w) ? '정확' : errorKind(i.expected, w),
+      Math.round(w.strength * 100) + '%', w.corrected ? '5도 보정' : `${w.agree}/${w.total}`,
+      w.tuning ? w.tuning.measured : '', w.alt ? keyText(w.alt) : '',
+      i.results.window ? keyText(i.results.window) : '', i.results.legacy ? keyText(i.results.legacy) : '',
+      w.regions && w.regions.length > 1 ? w.regions.map(keyText).join(' → ') : '',
+    ].join('\t'));
+  }
+  return lines.join('\n');
 }
 
 function render() {
@@ -151,9 +203,24 @@ function render() {
     $('sum-' + m).textContent = withResult.length ? `${right} / ${withResult.length}` : '–';
   }
   $('summary').hidden = $('table-wrap').hidden = $('clear').hidden = items.length === 0;
+  const breakdown = breakdownText(scored);
+  $('breakdown').textContent = breakdown;
+  $('breakdown').hidden = !breakdown;
+  $('report-box').hidden = !breakdown;
+  $('report').value = breakdown ? reportText(scored) : '';
 }
 
 $('files').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+$('copy').onclick = async () => {
+  const box = $('report');
+  try {
+    await navigator.clipboard.writeText(box.value);
+    statusEl.textContent = '결과를 복사했습니다.';
+  } catch (_) { // 복사 권한이 없으면 직접 복사할 수 있게 전체를 선택해 둔다
+    box.focus(); box.select();
+    statusEl.textContent = '자동으로 복사하지 못했습니다. 선택된 내용을 직접 복사해 주세요.';
+  }
+};
 $('clear').onclick = () => { items.length = 0; queue = []; render(); statusEl.textContent = ''; };
 
 const drop = $('drop');

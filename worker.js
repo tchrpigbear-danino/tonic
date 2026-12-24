@@ -1,7 +1,7 @@
 // 키·BPM 분석을 화면과 분리된 스레드에서 실행한다. 실제 로직은 engine.js에 있다.
 // essentia의 웹 빌드는 document가 있다고 가정하므로 워커에서 최소한만 흉내 낸다.
 self.document = { currentScript: { src: new URL('vendor/essentia-wasm.web.js', self.location.href).href } };
-importScripts('vendor/essentia-wasm.web.js', 'vendor/essentia.js-core.js', 'engine.js?v=2');
+importScripts('vendor/essentia-wasm.web.js', 'vendor/essentia.js-core.js', 'engine.js?v=3');
 
 let engine = null;
 let song = null, songId = null, songKey = null; // 지금 누적 중인 곡과 그 곡의 최근 판정

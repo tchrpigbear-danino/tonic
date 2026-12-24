@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "description": "재생 중인 음악을 듣고 키와 BPM을 알려주는 웹앱",
   "scripts": {
-    "start": "python3 -m http.server 5173 --bind 127.0.0.1"
+    "start": "python3 -m http.server 5173 --bind 127.0.0.1",
+    "accuracy": "node tools/accuracy.js"
   },
   "keywords": [],
   "author": "",

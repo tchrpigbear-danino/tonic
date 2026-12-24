@@ -43,6 +43,9 @@
   .ok { color: var(--good); font-weight: 600; }
   .bad { color: var(--low); font-weight: 600; }
   .why { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .detail { display: block; font-size: 12px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+  #breakdown { font-size: 14px; line-height: 1.7; margin: 0 0 18px; white-space: pre-line; }
+  #report { width: 100%; box-sizing: border-box; height: 140px; margin: 8px 0; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: 12px/1.5 ui-monospace, Menlo, monospace; }
   button { font: inherit; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
   [hidden] { display: none !important; }
 </style>
@@ -66,6 +69,8 @@
     <div class="tile"><div class="label">새 방식 · 곡 전체</div><div class="value" id="sum-whole">–</div><div class="sub">기준 4개 투표 + 누적</div></div>
   </div>
 
+  <p id="breakdown" hidden></p>
+
   <div class="scroll" id="table-wrap" hidden>
     <table>
       <thead><tr><th>파일</th><th>정답</th><th>예전 방식 · 30초</th><th>새 방식 · 같은 30초</th><th>새 방식 · 곡 전체</th></tr></thead>
@@ -74,8 +79,13 @@
   </div>
 
   <p id="status" style="margin-top:14px"></p>
+  <div id="report-box" hidden>
+    <p>결과 요약입니다. 엔진을 다듬을 때 쓸 수 있도록 복사해서 전달할 수 있습니다. 곡 파일은 포함되지 않습니다.</p>
+    <textarea id="report" readonly aria-label="결과 요약"></textarea>
+    <button id="copy">결과 복사</button>
+  </div>
   <button id="clear" hidden>목록 비우기</button>
 </main>
-<script src="test.js?v=2"></script>
+<script src="test.js?v=3"></script>
 </body>
 </html>

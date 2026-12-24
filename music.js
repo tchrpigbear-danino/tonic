@@ -133,7 +133,8 @@ const Music = (() => {
   // ── 으뜸화음 들려주기 ──
   let toneCtx = null;
 
-  function playTonic(key) {
+  // cents: 표준(A=440Hz)에서 벗어난 음원에 맞춰 들려줄 때의 어긋남
+  function playTonic(key, cents = 0) {
     toneCtx = toneCtx || new AudioContext();
     if (toneCtx.state === 'suspended') toneCtx.resume();
     const root = (key.pc > 7 ? 48 : 60) + key.pc;
@@ -145,7 +146,7 @@ const Music = (() => {
         const osc = toneCtx.createOscillator();
         const gain = toneCtx.createGain();
         osc.type = 'triangle';
-        osc.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
+        osc.frequency.value = 440 * Math.pow(2, (midi - 69 + cents / 100) / 12);
         gain.gain.setValueAtTime(0.0001, t0 + start);
         gain.gain.exponentialRampToValueAtTime(peak, t0 + start + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);

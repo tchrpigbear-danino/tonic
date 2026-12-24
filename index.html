@@ -101,6 +101,7 @@
   #conf-fill[data-level="보통"] { background: var(--mid); }
   #conf-fill[data-level="높음"] { background: var(--good); }
   #alt { font-size: 12px; color: var(--muted); margin: 6px 0 0; min-height: 18px; }
+  #tuning { font-size: 12px; color: var(--muted); margin: 4px 0 0; line-height: 1.5; }
 
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
   @media (max-width: 400px) { .stats { grid-template-columns: repeat(2, 1fr); gap: 12px 8px; } }
@@ -258,6 +259,7 @@
             <div class="row"><span>신뢰도</span><span id="conf">–</span></div>
             <div class="bar"><div id="conf-fill"></div></div>
             <p id="alt"></p>
+            <p id="tuning" hidden></p>
           </div>
 
           <div id="regions" hidden>
@@ -382,6 +384,7 @@
           <li>같은 곡의 두 버전을 연달아 틀면 자동으로 비교합니다. 곡 사이에 2~3초 조용한 구간이 없으면 "새 곡으로 다시 분석"을 눌러 구분해 주세요.</li>
           <li><b>같은 곡 비교</b>: 원곡과 리메이크의 같은 부분을 차례로 들려주면, 두 녹음의 음을 직접 맞춰 봐서 키 차이를 더 정확하게 잽니다.</li>
           <li><b>키 옮기기</b>: − / + 를 누르면 반음 단위로 올리거나 내렸을 때의 키, 코드, 카포 위치를 보여 줍니다.</li>
+          <li><b>튜닝</b>: 옛 음원이나 라이브처럼 음 전체가 표준(A=440Hz)보다 조금 높거나 낮게 녹음된 곡은, 그 어긋남을 재서 맞춘 뒤 키를 판정하고 몇 센트 벗어났는지 알려 줍니다(100센트 = 반음). 10센트 미만이면 표시하지 않습니다. "기준음 듣기"도 음원에 맞춘 높이로 울립니다.</li>
           <li><b>전조</b>: 곡 중간에 키가 바뀌면 신뢰도 아래에 띠로 표시합니다. 바뀐 키가 40초쯤 이어지고 음이 뚜렷하게 달라졌을 때만 표시하며, 시점은 대략적인 값입니다.</li>
           <li><b>지금 코드</b>: 방금 들린 코드를 보여 줍니다. 장·단 3화음만 구분하는 참고용이라, 7화음이나 복잡한 코드는 가까운 3화음으로 나옵니다.</li>
           <li><b>녹음</b>: 듣는 중에 "녹음 시작"을 누르면 그때부터의 소리를 파일로 저장합니다(최대 30분). 저장된 파일은 이 기기의 다운로드 폴더에 들어가며, 개인적으로 듣고 분석하는 용도로만 쓰세요.</li>
@@ -396,7 +399,7 @@
     </div>
   </div>
 </div>
-<script src="music.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="music.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

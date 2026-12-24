@@ -17,6 +17,10 @@ function createEngine(essentia) {
   const CHORD_FRAMES = 36; // 최근 약 13초
   const CHORD_MIN_SCORE = 0.62;
   const CHORD_SILENCE = 0.004;
+  // 튜닝: 음원이 표준(A=440Hz)에서 몇 센트 벗어나 있는지 재서 그만큼 기준음을 옮긴다.
+  const TUNE_MIN_SEC = 8; // 이만큼은 들어야 잰 값을 믿는다
+  const TUNE_MIN_STRENGTH = 0.2; // 음들이 한 기준에 모여 있는 정도. 잡음은 0에 가깝고 실제 곡은 0.4쯤이었다
+  const RETUNE_MIN = 10; // 적용 중인 기준과 이만큼(센트) 벌어져야 다시 맞춘다
   const scaleRootOf = (k) => (k.minor ? (k.pc + 3) % 12 : k.pc);
 
   // 음 분포 가운데 으뜸음 root인 장음계 구성음이 차지하는 비율
@@ -73,12 +77,13 @@ function createEngine(essentia) {
     };
   }
 
-  function keyExtract(vector, profile, sampleRate, frameSize) {
+  // ref: 음원의 기준음(A) 주파수. 표준에서 벗어난 음원은 잰 값을 넘겨 준다.
+  function keyExtract(vector, profile, sampleRate, frameSize, ref = 440) {
     const k = essentia.KeyExtractor(
       vector,
-      true, // 튜닝이 살짝 어긋난 음원 보정
+      true,
       frameSize, frameSize, 12, 3500, 60, 25, 0.2,
-      profile, sampleRate, 0.0001, 440, 'cosine', 'hann'
+      profile, sampleRate, 0.0001, ref, 'cosine', 'hann'
     );
     return { pc: PITCH[k.key], minor: k.scale === 'minor', strength: k.strength };
   }
@@ -104,6 +109,10 @@ function createEngine(essentia) {
       this.total = 0; // 지금까지 받은 전체 길이 (버린 앞부분 포함)
       this.segments = []; // 구간별 키
       this.nextSeg = SEG_FIRST;
+      this.cents = 0; // 지금 분석에 적용 중인 튜닝 보정 (센트)
+      this.ref = 440; // 그에 해당하는 기준음 주파수
+      this.tuneRe = 0; this.tuneIm = 0; this.tuneSum = 0; // 음들이 평균율에서 벗어난 정도의 누적 (표준 440Hz 기준)
+      this.tuneFrames = 0; // 소리가 있었던 프레임 수
     }
 
     get seconds() { return this.length / this.rate; } // 지금 들고 있는 길이 (최대 10분)
@@ -135,26 +144,7 @@ function createEngine(essentia) {
       buf.set(d, this.bassCarry.length);
       let pos = 0;
       for (; pos + BASS_FRAME <= buf.length; pos += BASS_FRAME) {
-        const frame = essentia.arrayToVector(buf.subarray(pos, pos + BASS_FRAME));
-        const w = essentia.Windowing(frame, true, BASS_FRAME, 'blackmanharris62').frame;
-        const sp = essentia.Spectrum(w, BASS_FRAME).spectrum;
-        const pk = essentia.SpectralPeaks(sp, 0.00001, 260, 20, 40, 'magnitude', this.rate);
-        const h = essentia.HPCP(pk.frequencies, pk.magnitudes, false, 500, 0, 260, false, 40, false, 'none', 440, this.rate, 12, 'cosine', 1).hpcp;
-        const arr = essentia.vectorToArray(h);
-        const bf = new Float32Array(12);
-        let bmax = 0, energy = 0;
-        for (let k = 0; k < 12; k++) { this.bass[k] += arr[k]; if (arr[k] > bmax) bmax = arr[k]; }
-        if (bmax > 0) for (let pc = 0; pc < 12; pc++) bf[pc] = arr[(pc + 3) % 12] / bmax;
-        for (let i = pos; i < pos + BASS_FRAME; i++) energy += buf[i] * buf[i];
-        this.bassFrames.push(bf);
-        this.levels.push(Math.sqrt(energy / BASS_FRAME));
-
-        const pk2 = essentia.SpectralPeaks(sp, 0.00001, 3500, 60, 60, 'magnitude', this.rate);
-        const h2 = essentia.HPCP(pk2.frequencies, pk2.magnitudes, true, 500, 4, 3500, false, 60, false, 'unitMax', 440, this.rate, 12, 'cosine', 1).hpcp;
-        const arr2 = essentia.vectorToArray(h2);
-        const c = new Float32Array(12);
-        for (let pc = 0; pc < 12; pc++) { c[pc] = arr2[(pc + 3) % 12]; this.chroma[pc] += c[pc]; } // HPCP는 A가 0번
-        this.chromaFrames.push(c);
+        this.pushFrame(buf.subarray(pos, pos + BASS_FRAME), true);
         if (this.chromaFrames.length > this.maxFrames) {
           const old = this.chromaFrames.shift();
           for (let pc = 0; pc < 12; pc++) this.chroma[pc] -= old[pc];
@@ -162,10 +152,90 @@ function createEngine(essentia) {
           this.levels.shift();
           this.framesDropped++;
         }
-        frame.delete(); w.delete(); sp.delete(); pk.frequencies.delete(); pk.magnitudes.delete(); h.delete();
-        pk2.frequencies.delete(); pk2.magnitudes.delete(); h2.delete();
       }
       this.bassCarry = buf.slice(pos);
+    }
+
+    // 프레임 하나를 분석해 보탠다. measure가 참이면 튜닝 어긋남도 함께 잰다.
+    pushFrame(samples, measure) {
+      const frame = essentia.arrayToVector(samples);
+      const w = essentia.Windowing(frame, true, BASS_FRAME, 'blackmanharris62').frame;
+      const sp = essentia.Spectrum(w, BASS_FRAME).spectrum;
+      const pk = essentia.SpectralPeaks(sp, 0.00001, 260, 20, 40, 'magnitude', this.rate);
+      const h = essentia.HPCP(pk.frequencies, pk.magnitudes, false, 500, 0, 260, false, 40, false, 'none', this.ref, this.rate, 12, 'cosine', 1).hpcp;
+      const arr = essentia.vectorToArray(h);
+      const bf = new Float32Array(12);
+      let bmax = 0, energy = 0;
+      for (let k = 0; k < 12; k++) { this.bass[k] += arr[k]; if (arr[k] > bmax) bmax = arr[k]; }
+      if (bmax > 0) for (let pc = 0; pc < 12; pc++) bf[pc] = arr[(pc + 3) % 12] / bmax;
+      for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i];
+      const level = Math.sqrt(energy / BASS_FRAME);
+      this.bassFrames.push(bf);
+      this.levels.push(level);
+
+      const pk2 = essentia.SpectralPeaks(sp, 0.00001, 3500, 60, 60, 'magnitude', this.rate);
+      const h2 = essentia.HPCP(pk2.frequencies, pk2.magnitudes, true, 500, 4, 3500, false, 60, false, 'unitMax', this.ref, this.rate, 12, 'cosine', 1).hpcp;
+      const arr2 = essentia.vectorToArray(h2);
+      const c = new Float32Array(12);
+      for (let pc = 0; pc < 12; pc++) { c[pc] = arr2[(pc + 3) % 12]; this.chroma[pc] += c[pc]; } // HPCP는 A가 0번
+      this.chromaFrames.push(c);
+
+      // 봉우리마다 가장 가까운 평균율 음에서 얼마나 벗어났는지(-50~50센트)를 원 위의 각도로 보고 세기만큼 더한다.
+      if (measure && level >= CHORD_SILENCE && pk2.frequencies.size() > 0) {
+        const f = essentia.vectorToArray(pk2.frequencies), m = essentia.vectorToArray(pk2.magnitudes);
+        for (let i = 0; i < f.length; i++) {
+          const semis = 12 * Math.log2(f[i] / 440);
+          const a = 2 * Math.PI * (semis - Math.round(semis));
+          this.tuneRe += m[i] * Math.cos(a);
+          this.tuneIm += m[i] * Math.sin(a);
+          this.tuneSum += m[i];
+        }
+        this.tuneFrames++;
+      }
+      frame.delete(); w.delete(); sp.delete(); pk.frequencies.delete(); pk.magnitudes.delete(); h.delete();
+      pk2.frequencies.delete(); pk2.magnitudes.delete(); h2.delete();
+    }
+
+    // 음원이 표준(A=440Hz)에서 몇 센트 벗어나 있는지. 충분히 듣지 못했거나 음이 뚜렷하지 않으면 null.
+    // 반음의 딱 중간(±50센트)이면 어느 쪽 음이름으로 부를지는 정하기 나름이다.
+    tuning() {
+      if (this.tuneFrames * BASS_FRAME < TUNE_MIN_SEC * this.rate || !this.tuneSum) return null;
+      const strength = Math.hypot(this.tuneRe, this.tuneIm) / this.tuneSum;
+      if (strength < TUNE_MIN_STRENGTH) return null;
+      return { cents: (Math.atan2(this.tuneIm, this.tuneRe) / (2 * Math.PI)) * 100, strength };
+    }
+
+    // 화면에 보여 줄 튜닝 정보. 키 이름은 적용 중인 기준음에 맞춘 것이므로 그 값을 알려 준다.
+    tuningInfo() {
+      const est = this.tuning();
+      if (!est) return null;
+      return { cents: Math.round(this.cents), hz: Math.round(this.ref * 10) / 10, measured: Math.round(est.cents), strength: est.strength };
+    }
+
+    // 잰 튜닝이 지금 적용 중인 기준과 뚜렷이 다르면, 기준음을 옮기고 들고 있는 소리 전체를 다시 분석한다.
+    retune() {
+      const est = this.tuning();
+      if (!est) return false;
+      const target = Math.abs(est.cents) < RETUNE_MIN / 2 ? 0 : est.cents; // 거의 표준이면 표준 그대로
+      let gap = Math.abs(target - this.cents);
+      gap = Math.min(gap, 100 - gap); // +50과 -50은 같은 튜닝이다
+      if (gap < RETUNE_MIN) return false;
+      this.cents = target;
+      this.ref = 440 * Math.pow(2, target / 1200);
+
+      const offset = this.total - this.length; // 이미 버린 앞부분
+      const end = this.framesDropped + this.chromaFrames.length;
+      const first = Math.max(this.framesDropped, Math.ceil(offset / BASS_FRAME));
+      this.chroma.fill(0);
+      this.bass.fill(0);
+      this.chromaFrames = []; this.bassFrames = []; this.levels = [];
+      this.framesDropped = first;
+      for (let g = first; g < end; g++) {
+        this.pushFrame(this.audio.subarray(g * BASS_FRAME - offset, (g + 1) * BASS_FRAME - offset), false);
+      }
+      this.segments = []; // 구간별 키도 새 기준으로 다시 잰다
+      this.nextSeg = SEG_FIRST;
+      return true;
     }
 
     // HPCP는 A를 0번으로 두므로 C 기준 음이름 번호로 바꿔 읽는다.
@@ -217,7 +287,7 @@ function createEngine(essentia) {
       const v = essentia.arrayToVector(this.audio.subarray(start, end));
       let key;
       try {
-        key = keyExtract(v, PROFILES[0], this.rate, this.frameSize);
+        key = keyExtract(v, PROFILES[0], this.rate, this.frameSize, this.ref);
       } finally {
         v.delete();
       }
@@ -227,6 +297,7 @@ function createEngine(essentia) {
 
     // 음원이 끝났을 때 부른다. 마지막 자투리까지 구간으로 재서, 곡 끝의 전조를 놓치지 않게 한다.
     finish() {
+      this.retune();
       this.updateSegments();
       const t = this.total / this.rate;
       const last = this.segments.length ? this.segments[this.segments.length - 1].t : 0;
@@ -351,7 +422,7 @@ function createEngine(essentia) {
       const vec = essentia.arrayToVector(this.audio.subarray(from, to));
       let votes;
       try {
-        votes = PROFILES.map((p) => keyExtract(vec, p, this.rate, this.frameSize));
+        votes = PROFILES.map((p) => keyExtract(vec, p, this.rate, this.frameSize, this.ref));
       } finally {
         vec.delete();
       }
@@ -390,6 +461,7 @@ function createEngine(essentia) {
 
     result() {
       if (this.seconds < 3) return null;
+      this.retune();
       let main = this.vote(0, this.length, this.chroma);
       if (!(main.strength > 0)) return null; // 무음이거나 음이 잡히지 않는 소리
 
@@ -399,7 +471,7 @@ function createEngine(essentia) {
       if (this.length > recentLen * 1.5) {
         const tail = essentia.arrayToVector(this.audio.subarray(this.length - recentLen, this.length));
         try {
-          recent = keyExtract(tail, PROFILES[0], this.rate, this.frameSize);
+          recent = keyExtract(tail, PROFILES[0], this.rate, this.frameSize, this.ref);
         } finally {
           tail.delete();
         }
@@ -447,6 +519,7 @@ function createEngine(essentia) {
         recent,
         regions,
         chords: this.chords(main.key),
+        tuning: this.tuningInfo(),
       };
     }
   }

@@ -12,7 +12,7 @@ const el = {
   mic: $('btn-mic'), tab: $('btn-tab'), stop: $('btn-stop'), reset: $('btn-reset'),
   status: $('status'), key: $('key'), scale: $('scale'), keyKo: $('key-ko'),
   wheel: $('wheel'), wheelSvg: $('wheel-svg'),
-  conf: $('conf'), confBar: $('conf-fill'), alt: $('alt'),
+  conf: $('conf'), confBar: $('conf-fill'), alt: $('alt'), tuning: $('tuning'),
   relative: $('relative'), bpm: $('bpm'), camelot: $('camelot'), signature: $('signature'),
   keyInfo: $('key-info'), scaleNotes: $('scale-notes'), chords: $('chords'), toneRow: $('tone-row'), tone: $('btn-tone'),
   result: $('result'), tabHelp: $('tab-help'),
@@ -25,6 +25,7 @@ const el = {
 
 Music.buildWheel(el.wheelSvg);
 let shownKey = null; // 지금 화면에 보이는 키
+let shownCents = 0; // 지금 화면에 보이는 음원의 튜닝 어긋남 (센트)
 let shift = 0; // 키 옮기기: 반음 몇 개를 올리거나 내려 볼지
 let lastFullAt = 0; // 마지막으로 키·BPM 판정을 요청한 시각
 let wakeLock = null;
@@ -38,7 +39,7 @@ let workerReady = false, workerFailed = false;
 let audioStartedAt = 0, audioFallback = false, recovering = false; // 오디오 장치가 응답하지 않을 때의 복구 상태
 let beginSeq = 0; // 시작 요청 번호. 권한을 묻는 사이 취소하거나 다시 누르면 앞선 요청을 버린다.
 
-const worker = new Worker('worker.js?v=2');
+const worker = new Worker('worker.js?v=3');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { workerReady = true; return; }
@@ -71,7 +72,7 @@ el.mic.onclick = () => begin('mic');
 el.tab.onclick = () => begin('tab');
 el.stop.onclick = () => stop('멈췄습니다.');
 el.reset.onclick = () => { clearBuffer(); setStatus('새로 듣는 중…'); };
-el.tone.onclick = () => { if (shownKey) Music.playTonic(Music.transpose(shownKey, shift)); };
+el.tone.onclick = () => { if (shownKey) Music.playTonic(Music.transpose(shownKey, shift), shownCents); };
 el.shiftDown.onclick = () => { shift = Math.max(-6, shift - 1); renderShift(); };
 el.shiftUp.onclick = () => { shift = Math.min(6, shift + 1); renderShift(); };
 
@@ -142,7 +143,7 @@ async function openAudio(noSink) {
   ctx = noSink ? new AudioContext({ sinkId: { type: 'none' } }) : new AudioContext();
   audioStartedAt = performance.now();
   audioFallback = noSink;
-  await ctx.audioWorklet.addModule('recorder-worklet.js?v=2');
+  await ctx.audioWorklet.addModule('recorder-worklet.js?v=3');
   ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
   clearBuffer();
 
@@ -207,6 +208,7 @@ function clearBuffer() {
   showKey(null);
   el.conf.textContent = '–'; el.confBar.style.width = '0%';
   el.alt.textContent = ''; el.bpm.textContent = '–';
+  showTuning(null);
   showRegions(null);
   showChords(null);
 }
@@ -382,6 +384,25 @@ function showChords(ch) {
   }));
 }
 
+// 음원이 표준(A=440Hz)에서 벗어난 정도. 기록에는 10센트 이상일 때만 남긴다.
+const TUNING_SHOW = 10;
+const centsOf = (r) => (r.tuning && Math.abs(r.tuning.cents) >= TUNING_SHOW ? r.tuning.cents : undefined);
+const centsLabel = (c) => `${Math.abs(c)}센트 ${c > 0 ? '높음' : '낮음'}`;
+
+// 튜닝이 어긋난 음원이면 얼마나 벗어났는지와, 키 이름을 그 기준에 맞췄다는 것을 알린다.
+function showTuning(r) {
+  const c = r ? centsOf(r) : undefined;
+  shownCents = c || 0;
+  el.tuning.hidden = c === undefined;
+  if (c === undefined) return;
+  let text = `튜닝: 표준(A=440Hz)보다 약 ${centsLabel(c)} (A≈${r.tuning.hz}Hz). 이 기준에 맞춰 키를 판정했습니다.`;
+  if (Math.abs(c) >= 40) { // 반음의 거의 중간이면 반음 위아래 키로도 볼 수 있다
+    const other = Music.transpose({ pc: r.pc, minor: r.minor }, c > 0 ? 1 : -1);
+    text += ` 반음의 거의 중간이라 ${Music.label(other)}보다 ${100 - Math.abs(c)}센트 ${c > 0 ? '낮은' : '높은'} 것으로 볼 수도 있습니다.`;
+  }
+  el.tuning.textContent = text;
+}
+
 // 판정 결과 가운데 듣기와 파일 분석이 함께 쓰는 부분을 화면에 채운다.
 function fillResult(r) {
   const pct = Math.round(Math.max(0, Math.min(1, r.strength)) * 100);
@@ -391,6 +412,7 @@ function fillResult(r) {
   el.confBar.style.width = pct + '%';
   el.confBar.dataset.level = level;
   el.alt.textContent = r.alt ? `다른 후보: ${Music.label(r.alt)}` : '';
+  showTuning(r);
   el.bpm.textContent = r.bpm ? Math.round(r.bpm) : '–';
 }
 
@@ -399,7 +421,7 @@ function showResult(r) {
   fillResult(r);
   showRegions(r.regions, r.seconds, true);
   showChords(r.chords);
-  recordLive({ pc, minor, strength: r.strength, bpm: r.bpm || null, mod: modLabel(r.regions) || undefined });
+  recordLive({ pc, minor, strength: r.strength, bpm: r.bpm || null, mod: modLabel(r.regions) || undefined, cents: centsOf(r) });
   // 최근 30초의 키가 곡 전체 결과와 계속 다르면(나란한조는 제외) 곡이 바뀌었을 수 있다.
   const rc = r.recent;
   const relative = rc && rc.minor !== minor && rc.pc === (minor ? (pc + 3) % 12 : (pc + 9) % 12);
@@ -459,7 +481,7 @@ const keyLabel = (r) => Music.label(r);
 const songName = (r) => (r.name && r.name.trim()) || '이름 없는 곡';
 const timeLabel = (at) => new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const metaLabel = (r) => `BPM ${r.bpm ? Math.round(r.bpm) : '–'} · 신뢰도 ${Math.round(r.strength * 100)}%`
-  + `${r.mod ? ' · 전조 ' + r.mod : ''}${r.file ? ' · 파일' : ''}`
+  + `${r.mod ? ' · 전조 ' + r.mod : ''}${r.cents ? ' · 튜닝 ' + (r.cents > 0 ? '+' : '−') + Math.abs(r.cents) + '센트' : ''}${r.file ? ' · 파일' : ''}`
   + `${r.adjusted ? ' · 비교로 보정' : ''}${r.edited ? ' · 직접 수정' : ''} · ${timeLabel(r.at)}`;
 
 // 새 기록을 맨 위에 넣는다. 직접 고른 곡이 없으면 바로 앞 곡과 새 곡을 자동으로 비교한다.
@@ -490,6 +512,7 @@ function recordLive(data) {
     rec.strength = data.strength;
     rec.bpm = data.bpm;
     rec.mod = data.mod;
+    rec.cents = data.cents;
   } else {
     Object.assign(rec, data);
   }
@@ -683,6 +706,9 @@ function describeDiff(a, b) {
     const x = Math.round(a.bpm), y = Math.round(b.bpm);
     text += x === y ? ` BPM은 둘 다 ${x}입니다.` : ` 템포는 리메이크가 더 ${y > x ? '빠릅니다' : '느립니다'} (BPM ${x} → ${y}).`;
   }
+  // 두 음원의 튜닝이 뚜렷이 다르면 반음 수와 별개로 알려 준다.
+  const gap = (b.cents || 0) - (a.cents || 0);
+  if (Math.abs(gap) >= 15) text += ` 튜닝은 리메이크가 약 ${Math.abs(gap)}센트 더 ${gap > 0 ? '높습니다' : '낮습니다'}.`;
   return text;
 }
 
@@ -831,6 +857,7 @@ function cleanRecord(r) {
   if (r.edited) out.edited = true;
   if (r.file) out.file = true;
   if (typeof r.mod === 'string' && r.mod) out.mod = r.mod.slice(0, 60);
+  if (Number.isInteger(r.cents) && r.cents !== 0 && Math.abs(r.cents) <= 50) out.cents = r.cents;
   if (typeof r.src === 'string') out.src = r.src.slice(0, 40);
   if (r.match && typeof r.match.with === 'string' && ['높음', '보통', '낮음'].includes(r.match.level)) {
     out.match = { with: r.match.with.slice(0, 40), level: r.match.level };
@@ -976,7 +1003,7 @@ function finishFile(m) {
   showChords(null);
   addHistory({
     id: newId(), name: job.name, at: Date.now(), file: true,
-    pc: m.pc, minor: m.minor, strength: m.strength, bpm: m.bpm || null, mod: modLabel(m.regions) || undefined,
+    pc: m.pc, minor: m.minor, strength: m.strength, bpm: m.bpm || null, mod: modLabel(m.regions) || undefined, cents: centsOf(m),
   });
   activeTab = 'history';
   renderLists();
@@ -1093,7 +1120,7 @@ function failGuide(message) {
 function finishGuide(m) {
   const toRec = (r) => ({
     id: newId(), name: '', at: Date.now(),
-    pc: r.pc, minor: r.minor, strength: r.strength, bpm: r.bpm || null,
+    pc: r.pc, minor: r.minor, strength: r.strength, bpm: r.bpm || null, cents: centsOf(r),
   });
   const a = toRec(m.a), b = toRec(m.b);
 
