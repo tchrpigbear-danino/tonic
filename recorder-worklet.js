@@ -12,7 +12,6 @@ class Recorder extends AudioWorkletProcessor {
   process(inputs) {
     const input = inputs[0];
     if (!input || input.length === 0) return true;
-    if (this.stamp) { this.stamp = false; this.port.postMessage({ first: currentFrame }); }
     const n = input[0].length;
     const channels = input.length;
     for (let i = 0; i < n; i++) {
@@ -20,6 +19,8 @@ class Recorder extends AudioWorkletProcessor {
       for (let c = 0; c < channels; c++) s += input[c][i];
       this.buf[this.pos++] = s / channels;
       if (this.pos === this.buf.length) {
+        // 첫 묶음이 다 찼을 때 거꾸로 센다. 처음 불릴 때의 currentFrame은 Chrome에서 이 파일을 받기 시작한 때의 값일 수 있어 믿지 않는다
+        if (this.stamp) { this.stamp = false; this.port.postMessage({ first: currentFrame + i + 1 - this.buf.length }); }
         this.port.postMessage(this.buf.slice(0));
         this.pos = 0;
       }

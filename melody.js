@@ -296,7 +296,7 @@
       for (let i = g.a; i < g.b; i++) if (midi[i] === midi[i]) v.push(midi[i]);
       if (v.length < 8) continue;
       const cut = Math.min(5, Math.floor(v.length / 5)), pitch = median(v.slice(cut, v.length - cut)), p = out[out.length - 1];
-      if (p && g.a - p.b < 4 && Math.abs(p.pitch - pitch) < 0.45) { p.pitch = (p.pitch * (p.b - p.a) + pitch * (g.b - g.a)) / (g.b - p.a); p.b = g.b; } // 떨다가 갈라진 한 음
+      if (p && g.a - p.b < 4 && Math.abs(p.pitch - pitch) < 0.45) { const x = p.b - p.a, y = g.b - g.a; p.pitch = (p.pitch * x + pitch * y) / (x + y); p.b = g.b; } // 떨다가 갈라진 한 음
       else out.push({ a: g.a, b: g.b, pitch });
     }
     return out.map((g) => ({ t: g.a * HOP, d: (g.b - g.a) * HOP, pitch: g.pitch }));
@@ -330,6 +330,8 @@
   };
   const grade = (v, { free, zero }) => clamp((zero - Math.abs(v)) / (zero - free), 0, 1);
 
+  const on = (m) => m > 0; // 소리가 있는 칸인지. NaN(쉼)과 undefined(녹음 밖)를 함께 거른다
+
   // 두 곡선이 lag(초)만큼 어긋났다고 볼 때 겹치는 정도. [a, b)는 원곡의 칸 번호
   function overlap(ref, mine, a, b, lag, oct) {
     const k = Math.round(lag / HOP);
@@ -339,7 +341,7 @@
       if (r !== r) continue;
       c++;
       const m = mine[i + k];
-      if (m === m) { const d = Math.abs(oct ? m - oct - r : fold(m - r)); if (d < 1.5) v += 1 - d / 1.5; }
+      if (on(m)) { const d = Math.abs(oct ? m - oct - r : fold(m - r)); if (d < 1.5) v += 1 - d / 1.5; }
     }
     return c ? v / c : 0;
   }
@@ -366,20 +368,20 @@
 
     const notes = notesOf(ref).map((q) => ({ ...q })), all = [];
     const at = (t) => Math.round((t + lag) / HOP);
-    for (const q of notes) for (let i = at(q.t); i < at(q.t + q.d); i++) if (my[i] === my[i]) { const d = my[i] - q.pitch; if (Math.abs(fold(d)) < 1.5) all.push(d); }
+    for (const q of notes) for (let i = at(q.t); i < at(q.t + q.d); i++) if (on(my[i])) { const d = my[i] - q.pitch; if (Math.abs(fold(d)) < 1.5) all.push(d); }
     const oct = all.length ? 12 * Math.round(median(all) / 12) : 0; // 남자 곡을 여자가 부르는 것처럼 옥타브가 다른 것은 틀린 것으로 보지 않는다
 
-    const near = (i, p, w) => my[i] === my[i] && Math.abs(fold(my[i] - p)) < w;
+    const near = (i, p, w) => on(my[i]) && Math.abs(fold(my[i] - p)) < w;
     const out = phrases(notes).map(([x, y]) => {
       const list = notes.slice(x, y), t0 = list[0].t, t1 = list[list.length - 1].t + list[list.length - 1].d, A = Math.round(t0 / HOP), B = Math.round(t1 / HOP);
-      let on = 0, c = 0;
-      for (let i = A; i < B; i++) if (ref[i] === ref[i]) { c++; if (my[at(i * HOP)] === my[at(i * HOP)]) on++; }
-      const sung = c ? on / c : 0;
+      let heard = 0, c = 0;
+      for (let i = A; i < B; i++) if (ref[i] === ref[i]) { c++; if (on(my[at(i * HOP)])) heard++; }
+      const sung = c ? heard / c : 0;
       const shift = sung > 0.3 ? lagOf(lag - 0.6, lag + 0.6, 0.02, A, B, lag) : { v: 0, k: lag };
       const moved = shift.v > 0.45 && shift.v > overlap(ref, my, A, B, lag) + 0.03 ? shift.k - lag : 0; // 이 소절을 통째로 늦거나 빠르게 부른 정도
       const rows = list.map((q, i) => {
         const a = Math.round((q.t + lag + moved) / HOP), b = Math.round((q.t + q.d + lag + moved) / HOP), v = [], skip = Math.min(6, Math.floor((b - a) / 4)); // 미끄러져 들어오는 머리는 빼고 잰다
-        for (let k = a + skip; k < b; k++) if (my[k] === my[k]) v.push(fold(my[k] - q.pitch));
+        for (let k = a + skip; k < b; k++) if (on(my[k])) v.push(fold(my[k] - q.pitch));
         const r = { t: q.t, d: q.d, pitch: q.pitch, sung: v.length / Math.max(1, b - a - skip) };
         let s = 0;
         for (let k = Math.round(q.t / HOP); k < Math.round((q.t + q.d) / HOP); k++) s += sure[k] || 0;

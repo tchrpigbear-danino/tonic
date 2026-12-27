@@ -186,6 +186,11 @@ function singing() {
     if (c.oct !== oct) bad.push('옥타브가 다름');
     report(`${name} 잘 부름`, bad, `음정 ${s.pitch} 박자 ${s.time} · 엄격 ${hard.pitch}/${hard.time} · 지연 ${c.lag.toFixed(2)}초 · 옥타브 ${c.oct}`);
 
+    // 기기가 지연을 0.5초로 너무 크게 알려 줘서 녹음이 그만큼 앞으로 당겨진 경우. 첫 음이 곡의 맨 앞에 있어도 점수가 나와야 한다
+    const early = M.guide(S.mix(S.sing(t.notes.map((q) => ({ ...q, t: q.t - 0.95 })), t.sec, seed), S.band(t, seed), 20), null, S.SR);
+    const e = M.score(M.compare(early.cand, M.voice(S.sing(t.notes.map((q) => ({ ...q, t: q.t + 1.05, midi: q.midi + oct })), t.sec + 2, seed + 9), S.SR).midi, -2.5, 0, t.sec));
+    report(`${name} 지연을 크게 잡음`, e.pitch >= 85 && e.time >= 90 ? [] : ['음정 85, 박자 90점 이상이어야 함'], `음정 ${e.pitch} 박자 ${e.time}`);
+
     // 둘째 소절은 0.35초 늦게, 넷째 소절은 80센트 낮게
     const inBar = (q, k) => q.t - LAG > 0.9 + 8 * k * P && q.t - LAG < 0.9 + 8 * (k + 1) * P;
     const f = M.score(run(well.map((q) => ({ ...q, t: q.t + (inBar(q, 1) ? 0.35 : 0), midi: q.midi - (inBar(q, 3) ? 0.8 : 0) }))));
@@ -200,6 +205,12 @@ function singing() {
     const a = 1 + 16 * P - 0.2, b = 1 + 24 * P - 0.3, part = M.score(run(well, a - 2, a, b)), other = M.score(run(S.tune(seed + 60, { lo: lo + 1 }).notes));
     report(`${name} 구간만, 다른 노래`, [...(part.total >= 88 ? [] : ['구간 점수가 88점 이상이어야 함']), ...(other.total < 35 ? [] : ['다른 노래는 35점 아래여야 함'])], `구간 ${part.total}점 · 다른 노래 ${other.total}점`);
   }
+  // 녹음 워클릿이 알려 주는 첫 소리의 시각. 브라우저가 처음 한 번은 묵은 currentFrame(여기서는 528)을 줘도 맞아야 한다
+  const sent = [], scope = { currentFrame: 528, AudioWorkletProcessor: class { constructor() { this.port = { postMessage: (x) => sent.push(x) }; } }, registerProcessor: (_, C) => { scope.Recorder = C; } };
+  require('vm').runInNewContext(require('fs').readFileSync(path.join(ROOT, 'recorder-worklet.js'), 'utf8'), scope);
+  const rec = new scope.Recorder({ processorOptions: { size: 2048, stamp: true } });
+  for (let k = 0; k < 40; k++) { if (k) scope.currentFrame = 48000 + k * 128; rec.process([[new Float32Array(128)]]); }
+  report('녹음 첫 소리의 시각', sent[0].first === 48000 && sent.length === 3 ? [] : ['48000번째여야 함'], `${sent[0].first}번째 · 묶음 ${sent.length - 1}개`);
   const quiet = M.voice(new Float32Array(S.SR * 5), S.SR).midi;
   report('무음에서는 목소리를 찾지 않음', quiet.some((v) => v === v) ? ['소리를 찾음'] : [], '');
 }

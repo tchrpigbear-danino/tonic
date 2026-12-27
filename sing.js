@@ -24,7 +24,7 @@ const Sing = (() => {
   let worker = null, asks = new Map(), askNo = 0;
   function ask(message, transfer, onProgress) {
     if (!worker) {
-      worker = new Worker('sing-worker.js?v=5');
+      worker = new Worker('sing-worker.js?v=6');
       const fail = (text) => { for (const a of asks.values()) a.reject(new Error(text)); asks.clear(); worker.terminate(); worker = null; };
       worker.onerror = (e) => fail(e.message || '계산기를 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.');
       worker.onmessage = ({ data }) => {
@@ -226,7 +226,7 @@ const Sing = (() => {
       say('마이크를 켜는 중…');
       m.stream = await openInput('mic');
       await audio();
-      await ac.audioWorklet.addModule('recorder-worklet.js?v=5');
+      await ac.audioWorklet.addModule('recorder-worklet.js?v=6');
       if (job !== loading) throw null; // 기다리는 사이 화면을 닫았다
       const [from, to] = range(), at = Math.max(0, from - LEAD), wait = from - at < 2 ? 3 : 0.4; // 곡 첫머리부터면 3초 세고 시작한다
       const node = new AudioWorkletNode(ac, 'recorder', { numberOfInputs: 1, numberOfOutputs: 1, processorOptions: { size: 2048, stamp: true } }), mute = ac.createGain();
