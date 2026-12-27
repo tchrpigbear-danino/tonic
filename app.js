@@ -3,6 +3,8 @@ const MIN_SEC = 6; // 첫 결과를 내기 전 최소 수집 시간
 const ANALYZE_EVERY_MS = 1000; // 코드 표시는 1초마다
 const FULL_EVERY_MS = 2000; // 키·BPM 판정은 2초마다
 const REC_MAX_MIN = 30; // 녹음 한 번의 최대 길이
+const MP3_RATE = 44100;
+const MP3_KBPS = { 1: 128, 2: 192 }; // 채널 수별 mp3 음질
 const FILE_MAX_MB = 80; // 압축 음원은 풀면 수십 배로 커져서, 너무 큰 파일은 브라우저가 감당하지 못한다
 const SILENCE_RMS = 0.003;
 const SILENCE_RESET_SEC = 2.5; // 이만큼 조용하면 곡이 바뀐 것으로 보고 초기화
@@ -20,7 +22,8 @@ const el = {
   liveRow: $('live-row'), liveChords: $('live-chords'),
   shiftRow: $('shift-row'), shiftDown: $('shift-down'), shiftUp: $('shift-up'), shiftValue: $('shift-value'),
   shiftText: $('shift-text'), shiftChords: $('shift-chords'), toneLabel: $('tone-label'),
-  rec: $('btn-rec'), recLabel: $('rec-label'), file: $('btn-file'), audioFile: $('audio-file'),
+  rec: $('btn-rec'), recLabel: $('rec-label'), recFormat: $('rec-format'), recFormatRow: $('rec-format-row'), recNote: $('rec-note'),
+  file: $('btn-file'), audioFile: $('audio-file'),
 };
 
 Music.buildWheel(el.wheelSvg);
@@ -39,7 +42,7 @@ let workerReady = false, workerFailed = false;
 let audioStartedAt = 0, audioFallback = false, recovering = false; // 오디오 장치가 응답하지 않을 때의 복구 상태
 let beginSeq = 0; // 시작 요청 번호. 권한을 묻는 사이 취소하거나 다시 누르면 앞선 요청을 버린다.
 
-const worker = new Worker('worker.js?v=3');
+const worker = new Worker('worker.js?v=4');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { workerReady = true; return; }
@@ -143,7 +146,7 @@ async function openAudio(noSink) {
   ctx = noSink ? new AudioContext({ sinkId: { type: 'none' } }) : new AudioContext();
   audioStartedAt = performance.now();
   audioFallback = noSink;
-  await ctx.audioWorklet.addModule('recorder-worklet.js?v=3');
+  await ctx.audioWorklet.addModule('recorder-worklet.js?v=4');
   ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
   clearBuffer();
 
@@ -904,7 +907,11 @@ renderAll();
 
 let recorder = null, recTimer = null;
 
-if (!window.MediaRecorder) el.rec.hidden = true;
+const REC_FORMAT_KEY = 'soundchecker.recFormat';
+
+if (!window.MediaRecorder) { el.rec.hidden = true; el.recFormatRow.hidden = true; }
+try { if (localStorage.getItem(REC_FORMAT_KEY) === 'original') el.recFormat.value = 'original'; } catch (_) {}
+el.recFormat.onchange = () => { try { localStorage.setItem(REC_FORMAT_KEY, el.recFormat.value); } catch (_) {} };
 el.rec.onclick = () => (recorder ? finishRecording() : startRecording());
 
 // 지금 듣고 있는 소리를 파일로 녹음한다. 끝내면 이 기기의 다운로드 폴더에 저장된다.
@@ -924,6 +931,8 @@ function startRecording() {
   rec.onstop = () => saveRecording(chunks, rec.mimeType || type, startedAt);
   rec.start(1000);
   recorder = rec;
+  savedNote = '';
+  showRecNote();
   document.body.classList.add('recording');
   const tick = () => {
     const sec = (Date.now() - startedAt) / 1000;
@@ -944,13 +953,33 @@ function finishRecording() {
   if (rec.state !== 'inactive') rec.stop();
 }
 
-function saveRecording(chunks, type, startedAt) {
+// 고른 형식으로 저장한다. mp3로 바꾸지 못하면 녹음을 잃지 않도록 원본 그대로 저장한다.
+async function saveRecording(chunks, type, startedAt) {
   if (chunks.length === 0) { setStatus('녹음된 소리가 없습니다.', 'error'); return; }
-  const ext = /mp4/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm';
   const d = new Date(startedAt);
   const two = (n) => String(n).padStart(2, '0');
-  const name = `tonic-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.${ext}`;
-  const url = URL.createObjectURL(new Blob(chunks, { type: type || 'audio/webm' }));
+  const base = `tonic-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+  const original = new Blob(chunks, { type: type || 'audio/webm' });
+  const ext = /mp4/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm';
+  if (el.recFormat.value !== 'mp3') { downloadRecording(original, `${base}.${ext}`); return; }
+
+  const job = {};
+  converting.set(job, 0);
+  showRecNote();
+  let mp3 = null;
+  try {
+    mp3 = await toMp3(original, (ratio) => { converting.set(job, ratio); showRecNote(); });
+  } catch (err) {
+    console.error(err);
+  }
+  converting.delete(job);
+  showRecNote();
+  if (mp3) downloadRecording(mp3, `${base}.mp3`);
+  else downloadRecording(original, `${base}.${ext}`, 'mp3로 바꾸지 못해 원본 형식으로 저장했습니다. ');
+}
+
+function downloadRecording(blob, name, prefix = '') {
+  const url = URL.createObjectURL(blob);
   const a = make('a');
   a.href = url;
   a.download = name;
@@ -958,7 +987,50 @@ function saveRecording(chunks, type, startedAt) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 120000); // 저장 여부를 묻는 브라우저가 있어 넉넉히 기다린다
-  setStatus(`녹음 파일을 내보냈습니다: ${name}. 다운로드 폴더를 확인하세요. "파일 분석"으로 다시 불러와 분석할 수 있습니다.`);
+  // 듣는 중에는 상태 줄이 분석 안내로 계속 바뀌므로, 녹음 안내는 따로 둔 줄에 남긴다.
+  savedNote = `${prefix}녹음 파일을 내보냈습니다: ${name}. 다운로드 폴더를 확인하세요. "파일 분석"으로 다시 불러와 분석할 수 있습니다.`;
+  showRecNote();
+}
+
+// mp3로 바꾸는 중인 녹음과 진행률. 변환하는 동안 새 녹음을 시작해 끝낼 수도 있어 여러 개일 수 있다.
+const converting = new Map();
+let savedNote = ''; // 마지막으로 저장한 녹음 안내
+
+function showRecNote() {
+  const ratios = [...converting.values()];
+  el.recNote.hidden = ratios.length === 0 && !savedNote;
+  if (ratios.length === 0) el.recNote.textContent = savedNote;
+  else el.recNote.textContent = `녹음을 mp3로 바꾸는 중… ${Math.floor(Math.min(...ratios) * 100)}% (끝날 때까지 이 창을 닫지 마세요)`;
+}
+window.addEventListener('beforeunload', (e) => { if (converting.size) { e.preventDefault(); e.returnValue = ''; } });
+
+async function toMp3(blob, onProgress) {
+  const audio = await new OfflineAudioContext(1, 1, MP3_RATE).decodeAudioData(await blob.arrayBuffer());
+  if (!audio.length) throw new Error('빈 녹음');
+  const channels = Math.min(2, audio.numberOfChannels);
+  const encoder = new Worker('mp3-worker.js?v=4');
+  let answer = null;
+  encoder.onmessage = (e) => answer.resolve(e.data);
+  encoder.onerror = (e) => answer.reject(new Error(e.message || 'mp3 변환기를 불러오지 못했습니다.'));
+  const ask = (message, transfer = []) => new Promise((resolve, reject) => {
+    answer = { resolve, reject };
+    encoder.postMessage(message, transfer);
+  });
+  try {
+    await ask({ type: 'start', channels, sampleRate: MP3_RATE, kbps: MP3_KBPS[channels] });
+    // 5초씩 나눠 보낸다. 긴 녹음을 통째로 복사하면 메모리가 두 배로 든다.
+    const step = MP3_RATE * 5;
+    for (let pos = 0; pos < audio.length; pos += step) {
+      const pcm = [];
+      for (let c = 0; c < channels; c++) pcm.push(audio.getChannelData(c).slice(pos, pos + step));
+      await ask({ type: 'data', channels: pcm }, pcm.map((x) => x.buffer));
+      onProgress(Math.min(1, (pos + step) / audio.length));
+    }
+    const { parts } = await ask({ type: 'end' });
+    return new Blob(parts, { type: 'audio/mpeg' });
+  } finally {
+    encoder.terminate();
+  }
 }
 
 // 파일 분석: 녹음해 둔 파일이나 음원 파일을 골라 통째로 분석한다.

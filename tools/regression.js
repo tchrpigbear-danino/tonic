@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 엔진 회귀 시험: engine.js를 고친 뒤 기존 동작이 그대로인지 확인한다.
+// 회귀 시험: engine.js나 mp3-worker.js를 고친 뒤 기존 동작이 그대로인지 확인한다.
 //
 //   npm test                 합성음 시험 (음원 파일 필요 없음)
 //   npm test -- --real       실제 곡 시험까지 (samples/regression/ 음원과 ffmpeg 필요)
@@ -111,7 +111,63 @@ function realFiles(run) {
   run((label, f, cents, want) => check(label, engine.keyOf(decode(file(f), cents), SR), want));
 }
 
+// mp3-worker.js를 브라우저 워커처럼 실행해 소리를 바꿔 보고, 만들어진 mp3의 길이와 음높이를 잰다.
+function mp3() {
+  const vm = require('vm');
+  const convert = (pcm, sampleRate, kbps) => {
+    let last = null;
+    const box = vm.createContext({ postMessage: (m) => { last = m; } });
+    box.importScripts = (f) => vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), box);
+    box.importScripts('mp3-worker.js');
+    const send = (data) => { last = null; box.onmessage({ data }); return last; };
+    send({ type: 'start', channels: pcm.length, sampleRate, kbps });
+    for (let i = 0; i < pcm[0].length; i += sampleRate * 5) send({ type: 'data', channels: pcm.map((x) => x.slice(i, i + sampleRate * 5)) });
+    return Buffer.concat(send({ type: 'end' }).parts.map((x) => Buffer.from(x)));
+  };
+  // MPEG-1 Layer III 프레임을 처음부터 끝까지 따라가며 센다. 중간에 깨진 곳이 있으면 null.
+  const frames = (b) => {
+    const rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], hz = [44100, 48000, 32000];
+    let n = 0, pos = 0, mono = null;
+    while (pos + 4 <= b.length) {
+      if (b[pos] !== 0xff || (b[pos + 1] & 0xfe) !== 0xfa) return null;
+      mono = b[pos + 3] >> 6 === 3;
+      pos += Math.floor((144000 * rates[b[pos + 2] >> 4]) / hz[(b[pos + 2] >> 2) & 3]) + ((b[pos + 2] >> 1) & 1);
+      n++;
+    }
+    return pos === b.length ? { n, mono } : null;
+  };
+  const sine = (f, sec) => Float32Array.from({ length: SR * sec }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * i) / SR));
+  const power = (x, f) => { // 한 주파수가 전체 소리에서 차지하는 비율
+    let re = 0, im = 0, all = 0;
+    for (let i = 0; i < SR; i++) { const v = x[SR + i], w = (2 * Math.PI * f * i) / SR; re += v * Math.cos(w); im += v * Math.sin(w); all += v * v; }
+    return (2 * (re * re + im * im)) / SR / all;
+  };
+  const hasFfmpeg = !spawnSync('ffmpeg', ['-version']).error;
+  for (const [label, pcm, kbps] of [['스테레오', [sine(440, 12), sine(660, 12)], 192], ['모노', [sine(440, 12)], 128]]) {
+    const out = convert(pcm, SR, kbps), f = frames(out), problems = [];
+    const sec = f ? (f.n * 1152) / SR : 0;
+    if (!f) problems.push('mp3 프레임이 깨짐');
+    else {
+      if (Math.abs(sec - 12) > 0.1) problems.push('길이가 12초여야 함');
+      if (f.mono !== (pcm.length === 1)) problems.push('채널 수가 다름');
+    }
+    if (hasFfmpeg) {
+      const r = spawnSync('ffmpeg', ['-v', 'error', '-i', '-', '-f', 'f32le', '-'], { input: out, maxBuffer: 2 ** 28 });
+      if (r.status !== 0 || r.stderr.length) problems.push('ffmpeg가 읽지 못함: ' + r.stderr);
+      else {
+        const all = new Float32Array(new Uint8Array(r.stdout).buffer);
+        pcm.forEach((_, c) => {
+          const p = power(all.filter((_, i) => i % pcm.length === c), [440, 660][c]);
+          if (!(p > 0.99)) problems.push(`채널 ${c + 1}의 음이 다름 (${p.toFixed(3)})`);
+        });
+      }
+    }
+    report(`mp3 ${label} 12초`, problems, `${sec.toFixed(2)}초 · ${out.length}바이트${hasFfmpeg ? '' : ' · ffmpeg가 없어 음높이는 확인하지 않음'}`);
+  }
+}
+
 const PARTS = {
+  mp3,
   synth: synthetic,
   long: longSong,
   song: () => realFiles((run) => {
@@ -142,7 +198,7 @@ async function main() {
     process.exitCode = failed ? 1 : 0;
     return;
   }
-  const names = process.argv.includes('--real') ? Object.keys(PARTS) : ['synth', 'long'];
+  const names = process.argv.includes('--real') ? Object.keys(PARTS) : ['mp3', 'synth', 'long'];
   const ok = await Promise.all(names.map(runPart));
   const bad = names.filter((_, i) => !ok[i]);
   console.log(bad.length ? `\n실패한 묶음: ${bad.join(', ')}` : '\n모두 통과');

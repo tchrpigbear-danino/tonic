@@ -1,4 +1,4 @@
-# 인수인계 (2026-12-27 기준)
+# 인수인계 (2026-12-28 기준)
 
 사이트: https://tonic.tchrpigbear.com · 정확도 시험: https://tonic.tchrpigbear.com/test.html
 
@@ -23,9 +23,10 @@ git에 없는 것은 따로 옮겨야 한다: `CLAUDE.local.md`(서버 정보), 
 | `music.js` | 음이름, 조표, 코드, 5도권 원판, 으뜸화음 재생 |
 | `recorder-worklet.js` | 오디오 입력 수집 |
 | `worker.js` → `engine.js` | 분석. `engine.js`는 브라우저와 Node 시험이 함께 쓴다 |
-| `vendor/` | essentia.js 0.1.3 (AGPL-3.0) |
+| `mp3-worker.js` | 녹음을 mp3로 바꾸는 워커 |
+| `vendor/` | essentia.js 0.1.3 (AGPL-3.0), lamejs 1.2.7 (LGPL-3.0) |
 | `test.html`, `test.js` | 브라우저용 정확도 채점 |
-| `tools/regression.js` | 엔진 회귀 시험 (`npm test`) |
+| `tools/regression.js` | 엔진과 mp3 변환 회귀 시험 (`npm test`) |
 | `tools/accuracy.js` | 곡 묶음 적중률 측정 (`npm run accuracy`) |
 | `tools/mkicon.py` | 앱 아이콘 PNG 생성 (`python3 tools/mkicon.py icons`) |
 | `deploy/`, `Dockerfile` | nginx 설정과 자동 반영 스크립트 |
@@ -39,6 +40,12 @@ git에 없는 것은 따로 옮겨야 한다: `CLAUDE.local.md`(서버 정보), 
 - **튜닝 보정**: 8초 이상 들은 뒤 표준(A=440Hz)에서 벗어난 정도를 재고, 10센트 이상 벌어지면 기준음을 옮겨 전체를 다시 분석한다.
 - **전조**: 10초마다 직전 30초의 키를 재서, 새 음계가 2번 연속 나오고 0.04 이상 더 잘 맞을 때만 인정한다. 15초 미만 구간은 버린다. 이 기준값들은 실제 곡 하나와 합성음으로 맞춘 것이다.
 - **코드**: 장·단 3화음만 본다. 참고용이며 악보와 대조한 적은 없다.
+
+## 녹음 저장
+
+- `MediaRecorder`로 녹음하고, 끝나면 브라우저에서 풀어 `mp3-worker.js`로 다시 압축한다(스테레오 192kbps, 모노 128kbps). 10분 녹음에 약 22초 걸렸다(Mac).
+- 형식은 mp3(기본)와 원본 중에서 고르고 브라우저 `soundchecker.recFormat`에 기억한다. 변환에 실패하면 녹음을 잃지 않도록 원본으로 저장한다.
+- 긴 녹음은 변환할 때 메모리를 많이 쓴다(30분 스테레오가 약 640MB). 휴대폰에서 문제가 되면 듣는 동안 바로 압축하는 방식으로 바꾼다.
 
 ## 결정한 것
 
@@ -59,7 +66,7 @@ git에 없는 것은 따로 옮겨야 한다: `CLAUDE.local.md`(서버 정보), 
 ## 아직 확인하지 못한 것
 
 - 실제 마이크와 Chrome 탭 소리로 듣기 (자동 시험은 합성 소리로 했다)
-- iPhone/Safari: 녹음, 파일 저장, 파일 형식, 홈 화면 추가
+- iPhone/Safari: 녹음, mp3 변환(특히 긴 녹음의 메모리), 파일 저장, 파일 형식, 홈 화면 추가
 - 녹음·내보내기 파일이 실제로 다운로드 폴더에 저장되는지, 복사 버튼
 - 실제로 다르게 튜닝된 음원 (한 곡을 옮겨 만든 것으로만 시험했다)
 

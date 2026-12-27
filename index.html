@@ -144,6 +144,9 @@
   /* 녹음 */
   .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--low); flex: none; }
   body.recording #btn-rec { border-color: var(--low); color: var(--low); }
+  #rec-format-row { align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  #rec-format { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; cursor: pointer; }
+  #rec-note { margin: 6px 2px 0; }
   body.recording .rec-dot { animation: pulse 1.2s ease-in-out infinite; }
 
   /* 조작 */
@@ -313,6 +316,12 @@
         <button id="btn-reset" class="when-listening">새 곡으로 다시 분석</button>
         <button id="btn-stop" class="when-listening">정지</button>
         <button id="btn-rec" class="when-listening wide"><i class="rec-dot" aria-hidden="true"></i><span id="rec-label">녹음 시작</span></button>
+        <label id="rec-format-row" class="when-listening wide">저장 형식
+          <select id="rec-format">
+            <option value="mp3">mp3 (대부분의 앱에서 열림)</option>
+            <option value="original">원본 (변환 없이 바로 저장)</option>
+          </select>
+        </label>
         <input type="file" id="audio-file" accept="audio/*,video/webm,video/mp4,.mp3,.m4a,.wav,.webm,.ogg,.flac,.aac" hidden>
       </div>
 
@@ -330,6 +339,7 @@
       </section>
 
       <div class="status"><i class="dot" aria-hidden="true"></i><p id="status" style="margin:0">듣는 방식을 골라 시작하세요.</p></div>
+      <p class="hint" id="rec-note" aria-live="polite" hidden></p>
     </div>
 
     <div class="col-side">
@@ -387,7 +397,7 @@
           <li><b>튜닝</b>: 옛 음원이나 라이브처럼 음 전체가 표준(A=440Hz)보다 조금 높거나 낮게 녹음된 곡은, 그 어긋남을 재서 맞춘 뒤 키를 판정하고 몇 센트 벗어났는지 알려 줍니다(100센트 = 반음). 10센트 미만이면 표시하지 않습니다. "기준음 듣기"도 음원에 맞춘 높이로 울립니다.</li>
           <li><b>전조</b>: 곡 중간에 키가 바뀌면 신뢰도 아래에 띠로 표시합니다. 바뀐 키가 40초쯤 이어지고 음이 뚜렷하게 달라졌을 때만 표시하며, 시점은 대략적인 값입니다.</li>
           <li><b>지금 코드</b>: 방금 들린 코드를 보여 줍니다. 장·단 3화음만 구분하는 참고용이라, 7화음이나 복잡한 코드는 가까운 3화음으로 나옵니다.</li>
-          <li><b>녹음</b>: 듣는 중에 "녹음 시작"을 누르면 그때부터의 소리를 파일로 저장합니다(최대 30분). 저장된 파일은 이 기기의 다운로드 폴더에 들어가며, 개인적으로 듣고 분석하는 용도로만 쓰세요.</li>
+          <li><b>녹음</b>: 듣는 중에 "녹음 시작"을 누르면 그때부터의 소리를 파일로 저장합니다(최대 30분). 저장 형식은 mp3와 원본(브라우저가 녹음한 형식 그대로) 중에서 고르며, mp3는 녹음이 끝난 뒤 이 기기 안에서 바꾸느라 잠시 걸립니다. 저장된 파일은 이 기기의 다운로드 폴더에 들어가며, 개인적으로 듣고 분석하는 용도로만 쓰세요.</li>
           <li><b>파일 분석</b>: 녹음해 둔 파일이나 음원 파일을 골라 통째로 분석합니다. 브라우저가 열 수 있는 형식이어야 합니다.</li>
           <li>기록은 이 브라우저에만 보관됩니다. 다른 기기로 옮기려면 "기록 내보내기"로 파일을 만들고 그 기기에서 "가져오기"를 누르세요.</li>
           <li>키를 아는 곡 파일로 정확도를 재 보려면 <a href="test.html">정확도 시험</a> 페이지를 여세요.</li>
@@ -395,11 +405,11 @@
         </ul>
       </details>
 
-      <p class="foot">분석에 <a href="https://github.com/MTG/essentia.js">essentia.js</a>를 사용합니다 · <a href="https://github.com/tchrpigbear-danino/tonic">소스 코드 (AGPL-3.0)</a></p>
+      <p class="foot">분석에 <a href="https://github.com/MTG/essentia.js">essentia.js</a>를, mp3 저장에 <a href="https://github.com/shijinyu/lamejs">lamejs</a>(<a href="https://lame.sourceforge.io">LAME</a>)를 사용합니다 · <a href="https://github.com/tchrpigbear-danino/tonic">소스 코드 (AGPL-3.0)</a></p>
     </div>
   </div>
 </div>
-<script src="music.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="music.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
