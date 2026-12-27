@@ -1,0 +1,73 @@
+# 인수인계 (2026-12-27 기준)
+
+사이트: https://tonic.tchrpigbear.com · 정확도 시험: https://tonic.tchrpigbear.com/test.html
+
+## 이어서 시작하는 법
+
+```
+git clone https://github.com/tchrpigbear-danino/tonic
+cd tonic
+npm install
+npm test
+npm start        # http://localhost:5173
+```
+
+git에 없는 것은 따로 옮겨야 한다: `CLAUDE.local.md`(서버 정보), `samples/`(시험 음원), `.claude/launch.json`(미리보기 설정). 같은 컴퓨터의 같은 폴더에서 이어 가면 그대로 있다.
+`npm run accuracy`와 `npm test -- --real`에는 ffmpeg가 필요하다.
+
+## 구조
+
+| 파일 | 역할 |
+|---|---|
+| `index.html`, `app.js` | 화면, 듣기·녹음·파일 분석·비교·기록 |
+| `music.js` | 음이름, 조표, 코드, 5도권 원판, 으뜸화음 재생 |
+| `recorder-worklet.js` | 오디오 입력 수집 |
+| `worker.js` → `engine.js` | 분석. `engine.js`는 브라우저와 Node 시험이 함께 쓴다 |
+| `vendor/` | essentia.js 0.1.3 (AGPL-3.0) |
+| `test.html`, `test.js` | 브라우저용 정확도 채점 |
+| `tools/regression.js` | 엔진 회귀 시험 (`npm test`) |
+| `tools/accuracy.js` | 곡 묶음 적중률 측정 (`npm run accuracy`) |
+| `tools/mkicon.py` | 앱 아이콘 PNG 생성 (`python3 tools/mkicon.py icons`) |
+| `deploy/`, `Dockerfile` | nginx 설정과 자동 반영 스크립트 |
+
+기록은 브라우저 localStorage(`soundchecker.v1`)에만 있다. 서버에는 아무것도 저장하지 않는다.
+
+## 분석 방식
+
+- 소리를 약 11kHz로 줄여 곡 처음부터 누적하고(최대 10분, 넘으면 앞을 버림), 판정 기준 4개(`bgate`, `edma`, `temperley`, `shaath`)가 투표한다. 동률이면 베이스로 가른다.
+- **5도 보정**: 5도 이웃 키의 음계가 0.02 이상 더 잘 맞으면 그쪽으로 고친다.
+- **튜닝 보정**: 8초 이상 들은 뒤 표준(A=440Hz)에서 벗어난 정도를 재고, 10센트 이상 벌어지면 기준음을 옮겨 전체를 다시 분석한다.
+- **전조**: 10초마다 직전 30초의 키를 재서, 새 음계가 2번 연속 나오고 0.04 이상 더 잘 맞을 때만 인정한다. 15초 미만 구간은 버린다. 이 기준값들은 실제 곡 하나와 합성음으로 맞춘 것이다.
+- **코드**: 장·단 3화음만 본다. 참고용이며 악보와 대조한 적은 없다.
+
+## 결정한 것
+
+- 사이트는 **공개로 유지**한다. 접속 제한(Cloudflare Access)은 검토 후 쓰지 않기로 했다.
+- F♯ major의 나란한조는 **D♯m**으로 표기한다(E♭m 아님). 앱 전체에서 단조 3번 음은 D♯이다.
+- Coolify 관리 화면은 인터넷에 열지 않고 API도 꺼 둔다. 그래서 웹훅 대신 컨테이너가 1분마다 `main`을 확인한다.
+- 곡 제목 자동 인식(외부 서비스 필요)과 기기 간 동기화(서버·로그인 필요)는 권하지 않는 것으로 제안했다.
+
+## 배포할 때 주의할 점
+
+- Coolify의 "Redirect HTTP to HTTPS"는 **Disabled**여야 한다. 켜면 터널 뒤에서 무한 리다이렉트가 생긴다. HTTPS 전환은 `deploy/nginx.conf`가 한다.
+- `/` 이하 응답은 `Cache-Control: private, no-cache`여야 한다. `private`이 빠지면 Cloudflare가 JS를 4시간 캐시해서 새 HTML과 옛 JS가 섞인다.
+- `vendor/`는 30일 캐시된다. 엔진 버전을 바꾸면 주소에 버전을 붙여야 한다.
+- 저장소에서 지운 파일은 Redeploy 전까지 서버에 남는다.
+- CSP의 `unsafe-eval`은 essentia.js 때문에 필요하다.
+- 콘솔의 `static.cloudflareinsights.com` 차단 오류는 Cloudflare가 끼워 넣는 통계 스크립트가 막힌 것이며 동작에 영향이 없다.
+
+## 아직 확인하지 못한 것
+
+- 실제 마이크와 Chrome 탭 소리로 듣기 (자동 시험은 합성 소리로 했다)
+- iPhone/Safari: 녹음, 파일 저장, 파일 형식, 홈 화면 추가
+- 녹음·내보내기 파일이 실제로 다운로드 폴더에 저장되는지, 복사 버튼
+- 실제로 다르게 튜닝된 음원 (한 곡을 옮겨 만든 것으로만 시험했다)
+
+## 다음 할 일
+
+1. **실제 적중률 측정 (진행 중, 곡을 기다리는 상태)**: 키를 아는 곡 20~30개를 `samples/`에 넣고 `samples/answers.csv`에 `파일이름,키`를 적은 뒤 `npm run accuracy`. 틀린 유형을 보고 엔진을 조정한다. 도구는 준비됐고, 실제 곡으로 확인한 것은 B major 한 곡뿐이다.
+2. 파일 분석 화면에 재생·타임라인·구간 반복·조옮김해서 들어보기
+3. 작은 기능 후보: 튜너, 메트로놈·탭 템포·BPM 절반/두 배, 셋리스트, 음역에 맞는 키 추천, 결과 공유 링크
+4. 기반: 오프라인 설치(서비스 워커), 푸시 전 자동 시험(GitHub Actions)
+
+2~4번은 제안만 한 상태이고 진행하기로 정한 것은 아니다.

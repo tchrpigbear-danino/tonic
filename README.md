@@ -14,6 +14,10 @@ npm start
 
 그다음 `http://localhost:5173`을 엽니다. 마이크와 탭 소리 캡처는 `localhost`나 HTTPS에서만 동작합니다.
 
+## 시험
+
+`npm test`로 엔진이 기존처럼 동작하는지 확인합니다. 개발을 이어 갈 때는 [HANDOFF.md](HANDOFF.md)를 먼저 읽어 주세요.
+
 ## 정확도 검증
 
 키를 아는 곡들을 `samples/` 폴더에 넣고 `samples/answers.csv`에 한 줄씩 `파일이름,키`를 적은 뒤 실행합니다. (ffmpeg 필요)
