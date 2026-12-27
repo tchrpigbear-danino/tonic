@@ -43,7 +43,7 @@ let workerReady = false, workerFailed = false;
 let audioStartedAt = 0, audioFallback = false, recovering = false; // 오디오 장치가 응답하지 않을 때의 복구 상태
 let beginSeq = 0; // 시작 요청 번호. 권한을 묻는 사이 취소하거나 다시 누르면 앞선 요청을 버린다.
 
-const worker = new Worker('worker.js?v=6');
+const worker = new Worker('worker.js?v=7');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { workerReady = true; return; }
@@ -154,7 +154,7 @@ async function openAudio(noSink) {
   ctx = noSink ? new AudioContext({ sinkId: { type: 'none' } }) : new AudioContext();
   audioStartedAt = performance.now();
   audioFallback = noSink;
-  await ctx.audioWorklet.addModule('recorder-worklet.js?v=6');
+  await ctx.audioWorklet.addModule('recorder-worklet.js?v=7');
   ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
   clearBuffer();
 
@@ -1051,16 +1051,26 @@ async function toMp3(blob, onProgress) {
 // data: 채널마다의 소리. sampleRate는 44100이나 48000
 async function pcmToMp3(data, sampleRate, onProgress) {
   const channels = data.length, length = data[0].length;
-  const encoder = new Worker('mp3-worker.js?v=6');
-  let answer = null;
-  encoder.onmessage = (e) => answer.resolve(e.data);
-  encoder.onerror = (e) => answer.reject(new Error(e.message || 'mp3 변환기를 불러오지 못했습니다.'));
+  let encoder, answer = null;
   const ask = (message, transfer = []) => new Promise((resolve, reject) => {
     answer = { resolve, reject };
     encoder.postMessage(message, transfer);
   });
+  const open = () => {
+    encoder = new Worker('mp3-worker.js?v=7');
+    encoder.onmessage = (e) => answer.resolve(e.data);
+    encoder.onerror = (e) => answer.reject(new Error(e.message || 'mp3 변환기를 불러오지 못했습니다.'));
+    return ask({ type: 'start', channels, sampleRate, kbps: MP3_KBPS[channels] });
+  };
   try {
-    await ask({ type: 'start', channels, sampleRate, kbps: MP3_KBPS[channels] });
+    // 변환기 파일을 받다가 끊기면 세 번까지 해 본다
+    for (let tries = 1; ; tries++) {
+      try { await open(); break; } catch (e) {
+        encoder.terminate();
+        if (tries === 3) throw e;
+        await new Promise((r) => setTimeout(r, tries * 400));
+      }
+    }
     // 5초씩 나눠 보낸다. 긴 녹음을 통째로 복사하면 메모리가 두 배로 든다.
     const step = sampleRate * 5;
     for (let pos = 0; pos < length; pos += step) {

@@ -1,5 +1,5 @@
 // 노래 연습의 무거운 계산(원곡 멜로디 찾기, 내 목소리 재기, 견주기)을 화면과 분리된 스레드에서 돌린다.
-importScripts('melody.js?v=6');
+importScripts('melody.js?v=7');
 
 const handlers = {
   guide(m, progress) {
@@ -22,3 +22,4 @@ onmessage = (e) => {
     postMessage({ n: m.n, error: String((err && err.message) || err) });
   }
 };
+postMessage({ ready: true });

@@ -21,21 +21,36 @@ const Sing = (() => {
 
   // ───────── 워커 ─────────
 
-  let worker = null, asks = new Map(), askNo = 0;
-  function ask(message, transfer, onProgress) {
-    if (!worker) {
-      worker = new Worker('sing-worker.js?v=6');
-      const fail = (text) => { for (const a of asks.values()) a.reject(new Error(text)); asks.clear(); worker.terminate(); worker = null; };
-      worker.onerror = (e) => fail(e.message || '계산기를 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.');
-      worker.onmessage = ({ data }) => {
-        const a = asks.get(data.n);
-        if (!a) return;
-        if (data.progress != null) { if (a.onProgress) a.onProgress(data.progress); return; }
-        asks.delete(data.n);
-        if (data.error) a.reject(new Error(data.error)); else a.resolve(data.value);
-      };
-    }
-    return new Promise((resolve, reject) => { asks.set(++askNo, { resolve, reject, onProgress }); worker.postMessage({ ...message, n: askNo }, transfer); });
+  const asks = new Map();
+  let booting = null, askNo = 0;
+  // 계산 워커를 켠다. 파일을 받다가 끊기면 세 번까지 해 본다. 다 부르고 나서야 못 여는 일이 없게 부르기 전에 미리 부른다
+  function boot() {
+    return (booting ??= (async () => {
+      for (let tries = 1; ; tries++) {
+        const w = new Worker('sing-worker.js?v=7');
+        try {
+          await new Promise((ready, no) => { w.onmessage = ready; w.onerror = no; });
+        } catch (_) {
+          w.terminate();
+          if (tries === 3) { booting = null; throw new Error('계산기를 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 해 주세요.'); }
+          await new Promise((r) => setTimeout(r, tries * 400));
+          continue;
+        }
+        w.onerror = (e) => { for (const a of asks.values()) a.reject(new Error(e.message || '계산하다가 멈췄습니다. 다시 해 주세요.')); asks.clear(); w.terminate(); booting = null; };
+        w.onmessage = ({ data }) => {
+          const a = asks.get(data.n);
+          if (!a) return;
+          if (data.progress != null) { if (a.onProgress) a.onProgress(data.progress); return; }
+          asks.delete(data.n);
+          if (data.error) a.reject(new Error(data.error)); else a.resolve(data.value);
+        };
+        return w;
+      }
+    })());
+  }
+  async function ask(message, transfer, onProgress) {
+    const w = await boot();
+    return new Promise((resolve, reject) => { asks.set(++askNo, { resolve, reject, onProgress }); w.postMessage({ ...message, n: askNo }, transfer); });
   }
 
   // ───────── 열고 닫기, 보관함 ─────────
@@ -129,6 +144,7 @@ const Sing = (() => {
       for (const k of ['from', 'to']) ui[k].max = Math.floor(buf.duration * 10);
       setRange(0, buf.duration);
       showSong(); draw(); showTakes();
+      boot().catch(() => {}); // 안 되면 노래 시작을 누를 때 다시 해 보고 알린다
       say(row.kept === false && Shelf.keep ? '이 브라우저에 자리가 모자라 음원을 보관하지 못했습니다. 연습은 할 수 있습니다.' : '이어폰을 꽂고 "노래 시작"을 누르세요. 일부만 부르려면 구간을 먼저 정하세요.');
     } catch (e) { if (!stale()) say(why(e), true); }
   }
@@ -223,10 +239,11 @@ const Sing = (() => {
     busy = true; ui.go.disabled = true;
     const job = loading, m = { parts: [], n: 0, first: null, peak: 0 };
     try {
+      await boot();
       say('마이크를 켜는 중…');
       m.stream = await openInput('mic');
       await audio();
-      await ac.audioWorklet.addModule('recorder-worklet.js?v=6');
+      await ac.audioWorklet.addModule('recorder-worklet.js?v=7');
       if (job !== loading) throw null; // 기다리는 사이 화면을 닫았다
       const [from, to] = range(), at = Math.max(0, from - LEAD), wait = from - at < 2 ? 3 : 0.4; // 곡 첫머리부터면 3초 세고 시작한다
       const node = new AudioWorkletNode(ac, 'recorder', { numberOfInputs: 1, numberOfOutputs: 1, processorOptions: { size: 2048, stamp: true } }), mute = ac.createGain();
@@ -307,8 +324,9 @@ const Sing = (() => {
     for (const c of m.parts) { x.set(c, p); p += c.length; }
     busy = true; ui.go.disabled = true;
     try {
-      const mine = song, copy = x.slice();
-      const r = await ask({ type: 'compare', samples: copy, sampleRate: rate, start, from: m.from, to, cand: mine.cand }, [copy.buffer], (q) => say(`내 노래를 원곡과 견주는 중… ${Math.round(q * 100)}%`));
+      const mine = song;
+      const judge = () => { const copy = x.slice(); return ask({ type: 'compare', samples: copy, sampleRate: rate, start, from: m.from, to, cand: mine.cand }, [copy.buffer], (q) => say(`내 노래를 원곡과 견주는 중… ${Math.round(q * 100)}%`)); };
+      const r = await judge().catch(judge); // 애써 부른 것을 잃지 않게 한 번 더 해 본다
       if (job !== loading) return;
       if (r.silent || r.cmp.phrases.every((ph) => ph.sung < 0.15)) { say('노래하는 목소리를 찾지 못했습니다. 마이크에 조금 더 가까이서 불러 주세요.', true); return; }
       const buf = new AudioBuffer({ length: x.length, sampleRate: rate, numberOfChannels: 1 });
@@ -318,24 +336,30 @@ const Sing = (() => {
       rate100(); showResult(); draw();
       say('');
       ui.result.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      keepTake(take, x, rate);
+      keepTake(take);
     } catch (e) { say(why(e), true); } finally { busy = false; ui.go.disabled = false; }
   }
 
   // 부른 결과와 녹음(mp3로 줄여서)을 보관한다
-  async function keepTake(t, x, rate) {
+  async function keepTake(t) {
     const row = { ...t, total: scored.total, pitch: scored.pitch, time: scored.time, level: level() }, s = song.row;
     delete row.voice;
     if (scored.total > (s.best ?? -1)) { s.best = scored.total; Shelf.update(s); }
     await Shelf.addTake(row);
     showTakes();
-    if (rate !== 44100 && rate !== 48000) { // mp3가 받지 않는 표본율이면 바꿔서 넣는다
-      const o = new OfflineAudioContext(1, Math.ceil((x.length * RATE) / rate), RATE), src = o.createBufferSource();
-      src.buffer = t.voice.buf; src.connect(o.destination); src.start();
-      x = (await o.startRendering()).getChannelData(0); rate = RATE;
-    }
-    t.mp3 = pcmToMp3([x], rate, () => {});
-    try { const blob = await t.mp3; await Shelf.addTake(row, { blob, start: t.start - MP3_DELAY, gain: t.voice.gain }); } catch (e) { console.error(e); }
+    try { await Shelf.addTake(row, { blob: await encode(t), start: t.start - MP3_DELAY, gain: t.voice.gain }); } catch (e) { console.error(e); }
+  }
+  // 내 노래를 mp3로 줄인다. 실패하면 비워 두어, 저장을 누를 때 다시 해 본다
+  function encode(t) {
+    return (t.mp3 ??= (async () => {
+      let buf = t.voice.buf;
+      if (buf.sampleRate !== 44100 && buf.sampleRate !== 48000) { // mp3가 받지 않는 표본율이면 바꿔서 넣는다
+        const o = new OfflineAudioContext(1, Math.ceil(buf.duration * RATE), RATE), src = o.createBufferSource();
+        src.buffer = buf; src.connect(o.destination); src.start();
+        buf = await o.startRendering();
+      }
+      return pcmToMp3([buf.getChannelData(0)], buf.sampleRate, () => {});
+    })().catch((e) => { t.mp3 = null; throw e; }));
   }
   async function voiceOf(t) {
     if (t.voice) return t.voice;
@@ -348,9 +372,8 @@ const Sing = (() => {
   ui.save.onclick = async () => {
     try {
       const t = take;
-      if (!t.mp3) await voiceOf(t);
-      if (!t.mp3) throw new Error('내 노래 녹음이 남아 있지 않습니다.');
-      const url = URL.createObjectURL(await t.mp3), a = make('a'), d = new Date(t.at);
+      if (!t.mp3 && !(await voiceOf(t))) throw new Error('내 노래 녹음이 남아 있지 않습니다.');
+      const url = URL.createObjectURL(await encode(t)), a = make('a'), d = new Date(t.at);
       a.href = url; a.download = `${title(song)} 내 노래 ${d.getMonth() + 1}-${d.getDate()} ${d.getHours()}시${d.getMinutes()}분.mp3`;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 120000);
