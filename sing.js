@@ -27,7 +27,7 @@ const Sing = (() => {
   function boot() {
     return (booting ??= (async () => {
       for (let tries = 1; ; tries++) {
-        const w = new Worker('sing-worker.js?v=7');
+        const w = new Worker('sing-worker.js?v=8');
         try {
           await new Promise((ready, no) => { w.onmessage = ready; w.onerror = no; });
         } catch (_) {
@@ -159,10 +159,10 @@ const Sing = (() => {
   }
   const exact = (t) => { const n = Math.round(t * 10); return clock(Math.floor(n / 10)) + (n % 10 ? `.${n % 10}` : ''); }; // 1:20.5처럼 0.1초까지
   // 분·초 칸을 적용한다. 입력한 쪽은 그대로 두고, 순서가 뒤바뀌면 길이를 지켜 통째로, 3초보다 짧아지면 3초가 되게 반대쪽을 옮긴다
-  function typed(k, step = 0) {
-    const [a, b] = range(), m = ui[k + '-m'].valueAsNumber, s = ui[k + '-s'].valueAsNumber, last = +ui.to.max / 10;
-    const t = (m || 0) * 60 + (s || 0) + step;
-    if ((m !== m && s !== s) || Math.abs(t - (k === 'from' ? a : b)) < 0.05) { setRange(a, b); return; } // 둘 다 비웠거나 바뀐 것이 없다
+  const field = (k) => { const m = ui[k + '-m'].valueAsNumber, s = ui[k + '-s'].valueAsNumber; return m !== m && s !== s ? NaN : (m || 0) * 60 + (s || 0); };
+  function typed(k, t) {
+    const [a, b] = range(), last = +ui.to.max / 10;
+    if (!(Math.abs(t - (k === 'from' ? a : b)) >= 0.05)) { setRange(a, b); return; } // 둘 다 비웠거나 바뀐 것이 없다
     const x = k === 'from' ? Math.max(0, Math.min(t, last - 3)) : Math.max(3, Math.min(t, last));
     if (k === 'from') setRange(x, b >= x + 3 ? b : x + (b <= x ? b - a : 3));
     else setRange(a <= x - 3 ? a : x - (a >= x ? b - a : 3), x);
@@ -175,23 +175,29 @@ const Sing = (() => {
     else if (k === 'from' ? d !== b : c !== a) text += k === 'from' ? ' 끝도 함께 옮겼습니다.' : ' 시작도 함께 옮겼습니다.';
     say(text);
   }
+  // 칸에 넣고 아직 적용하지 않은 값이 있으면 적용한다. 칸을 떠난 것을 브라우저가 알려 주지 않을 때가 있어, 구간을 쓰기 전에 부른다
+  function settle() {
+    const was = range(), want = ['from', 'to'].map(field);
+    ['from', 'to'].forEach((k, i) => { if (Math.abs(want[i] - was[i]) >= 0.05) typed(k, want[i]); });
+    setRange(...range());
+  }
   for (const k of ['from', 'to']) {
     const box = ui[k + '-m'].parentNode;
     box.addEventListener('focusin', (e) => e.target.select());
     // 분을 넣고 초로 넘어가는 사이에 적용하면 반대쪽이 밀리므로, 두 칸을 모두 떠날 때 적용한다. 다른 창으로 잠깐 간 것은 떠난 것이 아니다
-    box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget) && document.activeElement !== e.target) typed(k); });
+    box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget) && document.activeElement !== e.target) typed(k, field(k)); });
     box.addEventListener('keydown', (e) => {
       const way = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
       if (!way && e.key !== 'Enter') return;
       e.preventDefault();
-      typed(k, way * (e.target === ui[k + '-m'] ? 60 : e.shiftKey ? 0.1 : 1));
+      typed(k, field(k) + way * (e.target === ui[k + '-m'] ? 60 : e.shiftKey ? 0.1 : 1));
       e.target.select();
     });
   }
   ui.from.oninput = () => { const [a, b] = range(); setRange(a, Math.max(b, a + 3)); if (!playing) seek(range()[0]); };
   ui.to.oninput = () => { const [a, b] = range(); setRange(Math.min(a, b - 3), b); };
-  ui['from-here'].onclick = () => setRange(now(), Math.max(range()[1], now() + 3));
-  ui['to-here'].onclick = () => setRange(Math.min(range()[0], now() - 3), now());
+  ui['from-here'].onclick = () => { settle(); setRange(now(), Math.max(range()[1], now() + 3)); };
+  ui['to-here'].onclick = () => { settle(); setRange(Math.min(range()[0], now() - 3), now()); };
   ui.whole.onclick = () => setRange(0, song.duration);
 
   // ───────── 재생 ─────────
@@ -243,6 +249,7 @@ const Sing = (() => {
   const toggle = (which) => () => {
     if (mic || busy) return;
     if (playing && playing.which === which) { halt(); return; }
+    if (which === 'song') settle();
     const [a, b] = which === 'song' ? range() : [take.from, take.to], at = playing ? now() : pos;
     play(which, at > a - 0.05 && at < b - 0.3 ? at : a, b);
   };
@@ -266,7 +273,7 @@ const Sing = (() => {
 
   async function sing() {
     if (busy || !song) return;
-    halt();
+    settle(); halt();
     busy = true; ui.go.disabled = true;
     const job = loading, m = { parts: [], n: 0, first: null, peak: 0 };
     try {
@@ -274,7 +281,7 @@ const Sing = (() => {
       say('마이크를 켜는 중…');
       m.stream = await openInput('mic');
       await audio();
-      await ac.audioWorklet.addModule('recorder-worklet.js?v=7');
+      await ac.audioWorklet.addModule('recorder-worklet.js?v=8');
       if (job !== loading) throw null; // 기다리는 사이 화면을 닫았다
       const [from, to] = range(), at = Math.max(0, from - LEAD), wait = from - at < 2 ? 3 : 0.4; // 곡 첫머리부터면 3초 세고 시작한다
       const node = new AudioWorkletNode(ac, 'recorder', { numberOfInputs: 1, numberOfOutputs: 1, processorOptions: { size: 2048, stamp: true } }), mute = ac.createGain();
