@@ -23,6 +23,7 @@ const el = {
   shiftRow: $('shift-row'), shiftDown: $('shift-down'), shiftUp: $('shift-up'), shiftValue: $('shift-value'),
   shiftText: $('shift-text'), shiftChords: $('shift-chords'), toneLabel: $('tone-label'),
   rec: $('btn-rec'), recLabel: $('rec-label'), recFormat: $('rec-format'), recFormatRow: $('rec-format-row'), recNote: $('rec-note'),
+  recOnly: $('btn-rec-only'), recMic: $('btn-rec-mic'), recTab: $('btn-rec-tab'), recCancel: $('btn-rec-cancel'),
   file: $('btn-file'), audioFile: $('audio-file'),
 };
 
@@ -42,7 +43,7 @@ let workerReady = false, workerFailed = false;
 let audioStartedAt = 0, audioFallback = false, recovering = false; // 오디오 장치가 응답하지 않을 때의 복구 상태
 let beginSeq = 0; // 시작 요청 번호. 권한을 묻는 사이 취소하거나 다시 누르면 앞선 요청을 버린다.
 
-const worker = new Worker('worker.js?v=4');
+const worker = new Worker('worker.js?v=5');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { workerReady = true; return; }
@@ -88,7 +89,7 @@ async function holdScreen() {
     }
   } catch (_) {}
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && ctx) holdScreen(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (ctx || stream)) holdScreen(); });
 
 // 원판 바깥 테두리가 입력 음량에 따라 밝아진다.
 function setLevel(v) {
@@ -99,27 +100,34 @@ async function begin(kind) {
   if (workerFailed) { setStatus('분석 엔진을 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.', 'error'); return; }
   const seq = ++beginSeq;
   try {
-    let s;
-    if (kind === 'mic') {
-      s = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
-    } else {
-      s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      if (s.getAudioTracks().length === 0) {
-        s.getTracks().forEach((t) => t.stop());
-        setStatus('소리가 공유되지 않았습니다. Chrome이나 Edge에서 공유 창의 "Chrome 탭"을 고르고 "탭 오디오도 공유"를 켜 주세요.', 'error');
-        return;
-      }
-    }
+    const s = await openInput(kind);
+    if (!s) return;
     // 권한을 기다리는 사이 취소했거나 다시 눌렀다면 이 소리는 쓰지 않는다.
     if (seq !== beginSeq) { s.getTracks().forEach((t) => t.stop()); return; }
     await start(s);
     if (guide) { guide.step = 1; renderGuide(); setStatus('원곡을 듣는 중입니다.'); }
   } catch (err) {
-    if (err && err.name === 'NotAllowedError') setStatus('권한이 허용되지 않아 시작하지 못했습니다.', 'error');
-    else setStatus('시작하지 못했습니다: ' + (err && err.message ? err.message : err), 'error');
+    beginFailed(err);
   }
+}
+
+function beginFailed(err) {
+  if (err && err.name === 'NotAllowedError') setStatus('권한이 허용되지 않아 시작하지 못했습니다.', 'error');
+  else setStatus('시작하지 못했습니다: ' + (err && err.message ? err.message : err), 'error');
+}
+
+// 마이크나 탭 소리를 연다. 탭을 공유했는데 소리가 빠졌으면 알리고 null을 돌려준다.
+async function openInput(kind) {
+  if (kind === 'mic') {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+  }
+  const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+  if (s.getAudioTracks().length > 0) return s;
+  s.getTracks().forEach((t) => t.stop());
+  setStatus('소리가 공유되지 않았습니다. Chrome이나 Edge에서 공유 창의 "Chrome 탭"을 고르고 "탭 오디오도 공유"를 켜 주세요.', 'error');
+  return null;
 }
 
 // MediaStream 하나를 받아 수집과 분석을 시작한다.
@@ -146,7 +154,7 @@ async function openAudio(noSink) {
   ctx = noSink ? new AudioContext({ sinkId: { type: 'none' } }) : new AudioContext();
   audioStartedAt = performance.now();
   audioFallback = noSink;
-  await ctx.audioWorklet.addModule('recorder-worklet.js?v=4');
+  await ctx.audioWorklet.addModule('recorder-worklet.js?v=5');
   ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
   clearBuffer();
 
@@ -198,7 +206,7 @@ async function stop(message) {
   epoch++;
   endLive();
   if (guide && (guide.step === 1 || guide.step === 2)) closeGuide(); // 듣는 도중 소리가 끊겼다
-  document.body.classList.remove('listening');
+  document.body.classList.remove('listening', 'reconly');
   setLevel(0);
   if (wakeLock) wakeLock.release().catch(() => {});
   if (message) setStatus(message);
@@ -951,6 +959,35 @@ function finishRecording() {
   document.body.classList.remove('recording');
   el.recLabel.textContent = '녹음 시작';
   if (rec.state !== 'inactive') rec.stop();
+  if (document.body.classList.contains('reconly')) stop('녹음을 마쳤습니다.');
+}
+
+// 녹음만 하기: 분석하지 않고 마이크나 탭 소리를 파일로 남긴다.
+el.recOnly.onclick = () => {
+  document.body.classList.add('reconly');
+  setStatus('녹음할 소리를 고르세요. 누르면 바로 녹음을 시작하고, 키는 분석하지 않습니다.');
+};
+el.recCancel.onclick = () => stop('듣는 방식을 골라 시작하세요.');
+el.recMic.onclick = () => recordOnly('mic');
+el.recTab.onclick = () => recordOnly('tab');
+if (!window.MediaRecorder) el.recOnly.hidden = true;
+if (el.tab.disabled) el.recTab.hidden = true;
+
+async function recordOnly(kind) {
+  const seq = ++beginSeq;
+  try {
+    const s = await openInput(kind);
+    if (!s) return;
+    if (seq !== beginSeq) { s.getTracks().forEach((t) => t.stop()); return; } // 권한을 기다리는 사이 취소했다
+    stream = s;
+    s.getAudioTracks()[0].addEventListener('ended', () => { if (stream === s) stop('공유가 끝나 녹음을 마쳤습니다.'); });
+    startRecording();
+    if (!recorder) { await stop(); setStatus('이 브라우저에서는 녹음을 시작하지 못했습니다.', 'error'); return; }
+    holdScreen();
+    setStatus('녹음하는 중입니다. 분석은 하지 않습니다.');
+  } catch (err) {
+    beginFailed(err);
+  }
 }
 
 // 고른 형식으로 저장한다. mp3로 바꾸지 못하면 녹음을 잃지 않도록 원본 그대로 저장한다.
@@ -986,6 +1023,7 @@ function downloadRecording(blob, name, prefix = '') {
   document.body.append(a);
   a.click();
   a.remove();
+  Shelf.add(blob, name, 'rec').catch(console.error); // 노래 연습의 보관함에서 다시 쓸 수 있게 둔다
   setTimeout(() => URL.revokeObjectURL(url), 120000); // 저장 여부를 묻는 브라우저가 있어 넉넉히 기다린다
   // 듣는 중에는 상태 줄이 분석 안내로 계속 바뀌므로, 녹음 안내는 따로 둔 줄에 남긴다.
   savedNote = `${prefix}녹음 파일을 내보냈습니다: ${name}. 다운로드 폴더를 확인하세요. "파일 분석"으로 다시 불러와 분석할 수 있습니다.`;
@@ -1007,8 +1045,13 @@ window.addEventListener('beforeunload', (e) => { if (converting.size) { e.preven
 async function toMp3(blob, onProgress) {
   const audio = await new OfflineAudioContext(1, 1, MP3_RATE).decodeAudioData(await blob.arrayBuffer());
   if (!audio.length) throw new Error('빈 녹음');
-  const channels = Math.min(2, audio.numberOfChannels);
-  const encoder = new Worker('mp3-worker.js?v=4');
+  return pcmToMp3(Array.from({ length: Math.min(2, audio.numberOfChannels) }, (_, c) => audio.getChannelData(c)), MP3_RATE, onProgress);
+}
+
+// data: 채널마다의 소리. sampleRate는 44100이나 48000
+async function pcmToMp3(data, sampleRate, onProgress) {
+  const channels = data.length, length = data[0].length;
+  const encoder = new Worker('mp3-worker.js?v=5');
   let answer = null;
   encoder.onmessage = (e) => answer.resolve(e.data);
   encoder.onerror = (e) => answer.reject(new Error(e.message || 'mp3 변환기를 불러오지 못했습니다.'));
@@ -1017,14 +1060,14 @@ async function toMp3(blob, onProgress) {
     encoder.postMessage(message, transfer);
   });
   try {
-    await ask({ type: 'start', channels, sampleRate: MP3_RATE, kbps: MP3_KBPS[channels] });
+    await ask({ type: 'start', channels, sampleRate, kbps: MP3_KBPS[channels] });
     // 5초씩 나눠 보낸다. 긴 녹음을 통째로 복사하면 메모리가 두 배로 든다.
-    const step = MP3_RATE * 5;
-    for (let pos = 0; pos < audio.length; pos += step) {
+    const step = sampleRate * 5;
+    for (let pos = 0; pos < length; pos += step) {
       const pcm = [];
-      for (let c = 0; c < channels; c++) pcm.push(audio.getChannelData(c).slice(pos, pos + step));
+      for (const x of data) pcm.push(x.slice(pos, pos + step));
       await ask({ type: 'data', channels: pcm }, pcm.map((x) => x.buffer));
-      onProgress(Math.min(1, (pos + step) / audio.length));
+      onProgress(Math.min(1, (pos + step) / length));
     }
     const { parts } = await ask({ type: 'end' });
     return new Blob(parts, { type: 'audio/mpeg' });
@@ -1037,10 +1080,13 @@ async function toMp3(blob, onProgress) {
 let fileJob = null, fileSeq = 0;
 
 el.file.onclick = () => el.audioFile.click();
-el.audioFile.onchange = async () => {
+el.audioFile.onchange = () => {
   const file = el.audioFile.files[0];
   el.audioFile.value = '';
-  if (!file) return;
+  if (file) analyzeFile(file);
+};
+
+async function analyzeFile(file) {
   if (file.size > FILE_MAX_MB * 1024 * 1024) { setStatus(`파일이 너무 큽니다. ${FILE_MAX_MB}MB 이하만 분석할 수 있습니다.`, 'error'); return; }
   await stop();
   clearBuffer();
@@ -1050,6 +1096,7 @@ el.audioFile.onchange = async () => {
     const decoder = new OfflineAudioContext(1, 1, 44100);
     const audio = await decoder.decodeAudioData(await file.arrayBuffer());
     if (fileJob !== job) return; // 그 사이 다른 파일을 골랐다
+    Shelf.add(file, file.name, 'file').catch(console.error);
     if (audio.duration < MIN_SEC) { fileJob = null; setStatus('음원이 너무 짧습니다. 6초 이상이어야 합니다.', 'error'); return; }
     // 여러 채널을 하나로 섞는다.
     const samples = new Float32Array(audio.length);
@@ -1063,7 +1110,7 @@ el.audioFile.onchange = async () => {
     if (fileJob === job) fileJob = null;
     setStatus('이 파일은 읽지 못했습니다. 이 브라우저가 지원하지 않는 형식이거나 너무 긴 음원일 수 있습니다.', 'error');
   }
-};
+}
 
 function finishFile(m) {
   if (!fileJob || m.n !== fileJob.n) return;

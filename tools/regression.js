@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 회귀 시험: engine.js나 mp3-worker.js를 고친 뒤 기존 동작이 그대로인지 확인한다.
+// 회귀 시험: engine.js, melody.js, mp3-worker.js를 고친 뒤 기존 동작이 그대로인지 확인한다.
 //
 //   npm test                 합성음 시험 (음원 파일 필요 없음)
 //   npm test -- --real       실제 곡 시험까지 (samples/regression/ 음원과 ffmpeg 필요)
@@ -166,7 +166,46 @@ function mp3() {
   }
 }
 
+// 노래 연습: 반주가 섞인 합성 노래를 원곡으로 삼아, 잘 부른 것과 일부러 틀리게 부른 것을 견준다.
+function singing() {
+  const M = require(path.join(ROOT, 'melody.js')), S = require('./singer.js');
+  for (const [seed, lo, oct, db] of [[1, 57, 0, 2], [2, 50, 0, 2], [3, 62, -12, 4]]) {
+    const t = S.tune(seed, { lo }), P = 60 / t.bpm, r = S.rng(seed * 5 + 11), LAG = 0.18; // LAG: 이어폰과 마이크의 지연 흉내
+    const g = M.guide(S.mix(S.sing(t.notes, t.sec, seed), S.band(t, seed), db), null, S.SR);
+    const well = t.notes.map((q) => ({ t: q.t + LAG + (r() - 0.5) * 0.04, d: q.d, midi: q.midi + oct + (r() - 0.5) * 0.2 }));
+    // 앞의 lead초는 부르지 않고, 녹음이 원곡의 start초에 시작한 것으로 본다
+    const run = (notes, start = 0, from = 0, to = t.sec) => {
+      const x = S.sing(notes.filter((q) => q.t > start).map((q) => ({ ...q, t: q.t - start })), to - start + 0.6, seed + 9).map((v) => v * 0.4 + (r() - 0.5) * 0.002);
+      return M.compare(g.cand, M.voice(x, S.SR).midi, start, from, to);
+    };
+    const name = `노래 ${seed} (낮은음 ${lo}, 반주 -${db}dB)`, c = run(well), s = M.score(c), hard = M.score(c, { pitch: 'hard', time: 'hard' });
+    let bad = [];
+    if (s.pitch < 92 || s.time < 95) bad.push('잘 부른 노래는 음정 92, 박자 95점 이상이어야 함');
+    if (hard.total > s.total) bad.push('엄격이 보통보다 후함');
+    if (Math.abs(c.lag - LAG) > 0.04) bad.push('지연은 0.18초여야 함');
+    if (c.oct !== oct) bad.push('옥타브가 다름');
+    report(`${name} 잘 부름`, bad, `음정 ${s.pitch} 박자 ${s.time} · 엄격 ${hard.pitch}/${hard.time} · 지연 ${c.lag.toFixed(2)}초 · 옥타브 ${c.oct}`);
+
+    // 둘째 소절은 0.35초 늦게, 넷째 소절은 80센트 낮게
+    const inBar = (q, k) => q.t - LAG > 0.9 + 8 * k * P && q.t - LAG < 0.9 + 8 * (k + 1) * P;
+    const f = M.score(run(well.map((q) => ({ ...q, t: q.t + (inBar(q, 1) ? 0.35 : 0), midi: q.midi - (inBar(q, 3) ? 0.8 : 0) }))));
+    const bar = (k) => f.phrases.filter((p) => p.from > 0.7 + 8 * k * P && p.to < 1.3 + 8 * (k + 1) * P), low = (l, key) => Math.min(100, ...l.map((p) => p[key] ?? 100));
+    bad = [];
+    if (!(low(bar(1), 'time') < 40 && bar(1).some((p) => Math.abs(p.late - 0.35) < 0.08))) bad.push('늦은 소절을 못 찾음');
+    if (!(low(bar(3), 'pitch') < 60)) bad.push('낮게 부른 소절을 못 찾음');
+    if (low(bar(0), 'total') < 85 || low(bar(2), 'total') < 85) bad.push('잘 부른 소절을 틀렸다고 함');
+    if (f.total > s.total - 10) bad.push('총점이 내려가지 않음');
+    report(`${name} 틀리게 부름`, bad, f.phrases.map((p) => `${p.from.toFixed(0)}초 ${p.pitch}/${p.time}`).join(' · '));
+
+    const a = 1 + 16 * P - 0.2, b = 1 + 24 * P - 0.3, part = M.score(run(well, a - 2, a, b)), other = M.score(run(S.tune(seed + 60, { lo: lo + 1 }).notes));
+    report(`${name} 구간만, 다른 노래`, [...(part.total >= 88 ? [] : ['구간 점수가 88점 이상이어야 함']), ...(other.total < 35 ? [] : ['다른 노래는 35점 아래여야 함'])], `구간 ${part.total}점 · 다른 노래 ${other.total}점`);
+  }
+  const quiet = M.voice(new Float32Array(S.SR * 5), S.SR).midi;
+  report('무음에서는 목소리를 찾지 않음', quiet.some((v) => v === v) ? ['소리를 찾음'] : [], '');
+}
+
 const PARTS = {
+  singing,
   mp3,
   synth: synthetic,
   long: longSong,
@@ -198,7 +237,7 @@ async function main() {
     process.exitCode = failed ? 1 : 0;
     return;
   }
-  const names = process.argv.includes('--real') ? Object.keys(PARTS) : ['mp3', 'synth', 'long'];
+  const names = process.argv.includes('--real') ? Object.keys(PARTS) : ['mp3', 'singing', 'synth', 'long'];
   const ok = await Promise.all(names.map(runPart));
   const bad = names.filter((_, i) => !ok[i]);
   console.log(bad.length ? `\n실패한 묶음: ${bad.join(', ')}` : '\n모두 통과');

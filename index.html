@@ -17,14 +17,14 @@
     --hue: 255;
     --bg: #f4f2ee; --card: #ffffff; --text: #1b1a1f; --muted: #6e6a73; --line: #e6e2dc; --seg: #f0ede8;
     --accent: oklch(0.54 0.19 var(--hue)); --on-accent: #ffffff;
-    --good: #1f9d62; --mid: #b97f00; --low: #c4472f;
+    --me: #2f6fed; --good: #1f9d62; --mid: #b97f00; --low: #c4472f;
     --shadow: 0 1px 2px rgba(27, 26, 31, .04), 0 8px 24px rgba(27, 26, 31, .05);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #141416; --card: #1d1d20; --text: #f2f0ec; --muted: #9c98a1; --line: #2e2e33; --seg: #28282c;
       --accent: oklch(0.78 0.14 var(--hue)); --on-accent: #131316;
-      --good: #4cc38a; --mid: #e0a52e; --low: #f0785f;
+      --me: #7db2ff; --good: #4cc38a; --mid: #e0a52e; --low: #f0785f;
       --shadow: none;
     }
   }
@@ -152,9 +152,47 @@
   /* 조작 */
   .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
   .controls .wide { grid-column: 1 / -1; }
-  .when-listening { display: none; }
+  .when-listening, .when-reconly { display: none; }
   body.listening .when-listening { display: inline-flex; }
-  body.listening .when-idle { display: none; }
+  body.listening .when-idle, body.reconly .when-idle { display: none; }
+  body.reconly:not(.recording) .when-reconly, body.reconly.recording #btn-rec, body.reconly #rec-format-row { display: inline-flex; }
+
+  /* 노래 연습 */
+  body.singing .layout { display: none; }
+  #sing { display: grid; gap: 16px; }
+  #sing .head { align-items: center; }
+  #sing-status { margin: 0 2px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #sing-status:empty { display: none; }
+  #sing-status.error { color: var(--low); }
+  #sing-roll { display: block; width: 100%; height: 260px; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; touch-action: pan-y; cursor: grab; }
+  #sing-map { display: block; width: 100%; height: 40px; margin-top: 8px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+  .sing-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; justify-content: space-between; margin-top: 6px; }
+  .sing-range { display: grid; grid-template-columns: auto minmax(0, 1fr) 40px auto; gap: 8px 10px; align-items: center; margin-top: 14px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .sing-range input, .sing-set input[type="range"] { width: 100%; min-width: 0; accent-color: var(--accent); margin: 0; }
+  .sing-set { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 20px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
+  .sing-set label { display: flex; align-items: center; justify-content: space-between; gap: 10px; white-space: nowrap; }
+  .sing-set select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; }
+  body.sing-on .sing-range, body.sing-on .sing-set, body.sing-on #sing-other, body.sing-on #sing-play, body.sing-on #sing-takes-box { display: none; }
+  body.sing-on #sing-go { grid-column: 1 / -1; }
+  body.sing-on #sing-go { background: var(--low); border-color: var(--low); color: #fff; }
+  .song-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+  .song-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+  .song-list li.selected { border-color: var(--accent); }
+  .song-text { flex: 1 1 200px; min-width: 0; display: grid; }
+  .song-text b { overflow: hidden; text-overflow: ellipsis; }
+  .sing-score { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center; margin-top: 10px; }
+  #sing-total { font-size: 56px; font-weight: 800; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  #sing-bars { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; font-size: 13px; font-weight: 650; }
+  #sing-bars i { height: 8px; border-radius: 4px; background: linear-gradient(to right, var(--accent) calc(var(--v) * 1%), var(--seg) 0); }
+  #sing-bars dd { margin: 0; min-width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
+  #sing-advice { margin: 14px 0; padding-left: 18px; font-size: 14px; }
+  #sing-advice:empty { display: none; }
+  #sing-weak li { display: block; }
+  #sing-weak p { margin: 4px 0 8px; font-size: 14px; }
+  .weak-head { display: flex; align-items: baseline; gap: 10px; }
+  #sing .acts { flex-wrap: wrap; }
+  .sing-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 14px; font-size: 13px; }
+  .sing-keep label { display: flex; align-items: center; gap: 6px; }
   body.guiding .col-main > .controls { display: none; }
 
   .status { display: flex; align-items: flex-start; gap: 8px; margin: 14px 2px 0; font-size: 14px; color: var(--muted); min-height: 21px; }
@@ -245,6 +283,48 @@
     <p>지금 나오는 노래의 키를 알려 드립니다</p>
   </header>
 
+  <main id="sing" hidden>
+    <section class="card" id="sing-pick">
+      <div class="head"><h2>노래 연습</h2><button id="sing-close" class="small">돌아가기</button></div>
+      <p>원곡을 이어폰으로 들으며 부르면, 음정과 박자가 원곡과 얼마나 다른지 알려 줍니다. 한 곡을 다 불러도 되고 구간만 불러도 됩니다.</p>
+      <button id="sing-pick-btn" class="primary">음원 고르기</button>
+      <input type="file" id="sing-file" accept="audio/*,video/webm,video/mp4,.mp3,.m4a,.wav,.webm,.ogg,.flac,.aac" hidden>
+      <div class="head" style="margin-top:24px"><h2>보관한 음원</h2><span class="hint" id="sing-usage"></span></div>
+      <p class="hint" id="sing-shelf-empty" style="margin-top:8px">아직 없습니다. 여기서 고른 음원, "파일 분석"에 쓴 음원, 녹음한 파일이 이곳에 남습니다.</p>
+      <ul id="sing-shelf" class="song-list"></ul>
+      <div class="sing-keep"><label><input type="checkbox" id="sing-keep">이 브라우저에 음원과 연습 기록 남기기</label><span class="hint">서버로는 보내지 않습니다. 함께 쓰는 컴퓨터에서는 꺼 두세요.</span></div>
+    </section>
+
+    <section class="card" id="sing-work" hidden>
+      <div class="head"><h2 id="sing-name"></h2><button id="sing-other" class="small">다른 음원</button></div>
+      <canvas id="sing-roll" role="img" aria-label="원곡 멜로디와 내 목소리의 음높이 그래프"></canvas>
+      <canvas id="sing-map" role="img" aria-label="곡 전체. 누르면 그 자리로 갑니다"></canvas>
+      <div class="sing-legend hint"><span>막대가 원곡 멜로디, 파란 선이 내 목소리입니다.</span><span id="sing-now"></span></div>
+      <div class="sing-range">
+        <label for="sing-from">시작</label><input type="range" id="sing-from" min="0" value="0"><output id="sing-from-t"></output><button id="sing-from-here" class="small">여기부터</button>
+        <label for="sing-to">끝</label><input type="range" id="sing-to" min="0" value="0"><output id="sing-to-t"></output><button id="sing-to-here" class="small">여기까지</button>
+      </div>
+      <div class="sing-set">
+        <label>음정 난이도 <select id="sing-level-pitch"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">엄격</option></select></label>
+        <label>박자 난이도 <select id="sing-level-time"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">엄격</option></select></label>
+        <label>원곡 크기 <input type="range" id="sing-vol" min="10" max="100" value="80"></label>
+        <button id="sing-whole" class="small">구간을 곡 전체로</button>
+      </div>
+      <div class="controls"><button id="sing-play">원곡 듣기</button><button id="sing-go" class="primary">노래 시작</button></div>
+    </section>
+    <p id="sing-status" aria-live="polite"></p>
+
+    <section class="card" id="sing-result" hidden>
+      <div class="head"><h2>이번 점수</h2><span class="hint" id="sing-summary"></span></div>
+      <div class="sing-score"><div id="sing-total"></div><dl id="sing-bars"></dl></div>
+      <ul id="sing-advice"></ul>
+      <div class="acts"><button id="sing-hear-mine" class="small">내 노래 듣기</button><button id="sing-hear-both" class="small">원곡과 함께 듣기</button><button id="sing-save" class="small">내 노래 mp3로 저장</button></div>
+      <h2 id="sing-weak-head" style="margin-top:22px"></h2>
+      <ul id="sing-weak" class="song-list"></ul>
+    </section>
+    <section class="card" id="sing-takes-box" hidden><h2>이 곡의 연습 기록</h2><ul id="sing-takes" class="song-list"></ul></section>
+  </main>
+
   <div class="layout">
     <div class="col-main">
       <section class="card">
@@ -313,6 +393,11 @@
         <button id="btn-tab" class="when-idle">탭 소리 듣기</button>
         <button id="btn-guide" class="when-idle">같은 곡 비교</button>
         <button id="btn-file" class="when-idle">파일 분석</button>
+        <button id="sing-open" class="when-idle">노래 연습</button>
+        <button id="btn-rec-only" class="when-idle"><i class="rec-dot" aria-hidden="true"></i>녹음만 하기</button>
+        <button id="btn-rec-mic" class="primary when-reconly">마이크 녹음 시작</button>
+        <button id="btn-rec-tab" class="when-reconly">탭 소리 녹음 시작</button>
+        <button id="btn-rec-cancel" class="when-reconly wide">취소</button>
         <button id="btn-reset" class="when-listening">새 곡으로 다시 분석</button>
         <button id="btn-stop" class="when-listening">정지</button>
         <button id="btn-rec" class="when-listening wide"><i class="rec-dot" aria-hidden="true"></i><span id="rec-label">녹음 시작</span></button>
@@ -385,6 +470,9 @@
       <details>
         <summary>사용 방법</summary>
         <ul>
+          <li><b>노래 연습</b>: 음원을 고르고 이어폰으로 들으며 부르면 음정과 박자를 점수로 알려 줍니다. 스피커로 틀면 원곡 소리가 마이크에 들어가 점수가 맞지 않습니다. 블루투스보다 유선 이어폰이 지연이 적습니다. 반주가 섞인 음원에서 멜로디를 찾는 것이라 틀릴 수 있고, 보컬이 크고 반주가 단순할수록 정확합니다. 보컬만 있는 파일이 있으면 그것이 가장 좋습니다.</li>
+          <li><b>난이도</b>: 만점으로 보는 폭이 음정은 쉬움 60 · 보통 40 · 엄격 20센트, 박자는 0.20 · 0.12 · 0.07초입니다. 부른 뒤에 바꿔도 다시 매겨집니다.</li>
+          <li><b>녹음만 하기</b>: 키를 분석하지 않고 마이크나 탭 소리를 파일로 저장합니다.</li>
           <li><b>마이크로 듣기</b>: 스피커로 음악을 틀면 됩니다. 어떤 앱이든 동작하지만 주변이 조용할수록 정확합니다.</li>
           <li id="tab-help"><b>탭 소리 듣기</b>: Chrome이나 Edge에서 공유 창의 "Chrome 탭"을 고르고 유튜브 탭을 선택한 뒤 "탭 오디오도 공유"를 켜세요. 소리를 직접 받아서 더 정확합니다.</li>
           <li>첫 결과는 약 6초 뒤에 나오고, 곡을 듣는 동안 계속 누적해서 2초마다 갱신됩니다. 오래 들을수록 정확해집니다.</li>
@@ -399,9 +487,10 @@
           <li><b>지금 코드</b>: 방금 들린 코드를 보여 줍니다. 장·단 3화음만 구분하는 참고용이라, 7화음이나 복잡한 코드는 가까운 3화음으로 나옵니다.</li>
           <li><b>녹음</b>: 듣는 중에 "녹음 시작"을 누르면 그때부터의 소리를 파일로 저장합니다(최대 30분). 저장 형식은 mp3와 원본(브라우저가 녹음한 형식 그대로) 중에서 고르며, mp3는 녹음이 끝난 뒤 이 기기 안에서 바꾸느라 잠시 걸립니다. 저장된 파일은 이 기기의 다운로드 폴더에 들어가며, 개인적으로 듣고 분석하는 용도로만 쓰세요.</li>
           <li><b>파일 분석</b>: 녹음해 둔 파일이나 음원 파일을 골라 통째로 분석합니다. 브라우저가 열 수 있는 형식이어야 합니다.</li>
+          <li><b>보관</b>: 연 음원, 녹음, 연습 기록은 "노래 연습"의 보관함에 남습니다. 브라우저의 사이트 데이터를 지우면 함께 사라지고, 사파리는 이 사이트를 7일 동안 쓰지 않으면 지울 수 있습니다(홈 화면에 추가하면 덜합니다). 꼭 남길 것은 파일로 저장해 두세요.</li>
           <li>기록은 이 브라우저에만 보관됩니다. 다른 기기로 옮기려면 "기록 내보내기"로 파일을 만들고 그 기기에서 "가져오기"를 누르세요.</li>
           <li>키를 아는 곡 파일로 정확도를 재 보려면 <a href="test.html">정확도 시험</a> 페이지를 여세요.</li>
-          <li>소리와 파일은 이 기기 안에서만 분석하며 어디로도 전송하지 않습니다. 녹음 버튼을 눌렀을 때만 이 기기에 파일로 저장합니다.</li>
+          <li>소리와 파일은 이 기기 안에서만 분석하며 어디로도 전송하지 않습니다. 음원과 녹음은 이 기기에만 저장됩니다.</li>
         </ul>
       </details>
 
@@ -409,7 +498,10 @@
     </div>
   </div>
 </div>
-<script src="music.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="music.js?v=5"></script>
+<script src="shelf.js?v=5"></script>
+<script src="melody.js?v=5"></script>
+<script src="app.js?v=5"></script>
+<script src="sing.js?v=5"></script>
 </body>
 </html>
