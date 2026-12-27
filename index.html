@@ -167,8 +167,20 @@
   #sing-roll { display: block; width: 100%; height: 260px; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; touch-action: pan-y; cursor: grab; }
   #sing-map { display: block; width: 100%; height: 40px; margin-top: 8px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
   .sing-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; justify-content: space-between; margin-top: 6px; }
-  .sing-range { display: grid; grid-template-columns: auto minmax(0, 1fr) 40px auto; gap: 8px 10px; align-items: center; margin-top: 14px; font-size: 13px; font-variant-numeric: tabular-nums; }
-  .sing-range input, .sing-set input[type="range"] { width: 100%; min-width: 0; accent-color: var(--accent); margin: 0; }
+  .sing-range { display: flex; gap: 8px 10px; align-items: center; margin-top: 8px; font-size: 13px; }
+  .sing-legend + .sing-range { margin-top: 14px; }
+  .sing-range label { flex: none; width: 2.2em; }
+  .sing-range input[type="range"], .sing-set input[type="range"] { flex: 1 1 0; width: 100%; min-width: 0; accent-color: var(--accent); margin: 0; }
+  .sing-time { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .sing-time input { font: inherit; font-variant-numeric: tabular-nums; width: 3.6em; text-align: center; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 6px 2px; margin: 0; appearance: textfield; -moz-appearance: textfield; }
+  .sing-time input:first-child { width: 2.6em; }
+  .sing-time input::-webkit-inner-spin-button, .sing-time input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  @media (pointer: coarse) { .sing-time input { font-size: 16px; } } /* 16px보다 작으면 iPhone이 칸을 누를 때 화면을 키운다 */
+  @media (max-width: 560px) {
+    .sing-range { flex-wrap: wrap; }
+    .sing-range input[type="range"] { order: 1; flex-basis: 100%; }
+    .sing-range button { margin-left: auto; }
+  }
   .sing-set { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 20px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
   .sing-set label { display: flex; align-items: center; justify-content: space-between; gap: 10px; white-space: nowrap; }
   .sing-set select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; }
@@ -301,8 +313,14 @@
       <canvas id="sing-map" role="img" aria-label="곡 전체. 누르면 그 자리로 갑니다"></canvas>
       <div class="sing-legend hint"><span>막대가 원곡 멜로디, 파란 선이 내 목소리입니다.</span><span id="sing-now"></span></div>
       <div class="sing-range">
-        <label for="sing-from">시작</label><input type="range" id="sing-from" min="0" value="0"><output id="sing-from-t"></output><button id="sing-from-here" class="small">여기부터</button>
-        <label for="sing-to">끝</label><input type="range" id="sing-to" min="0" value="0"><output id="sing-to-t"></output><button id="sing-to-here" class="small">여기까지</button>
+        <label for="sing-from">시작</label><input type="range" id="sing-from" min="0" value="0">
+        <span class="sing-time"><input type="number" id="sing-from-m" min="0" inputmode="numeric" aria-label="시작 분">분 <input type="number" id="sing-from-s" step="any" inputmode="decimal" aria-label="시작 초">초</span>
+        <button id="sing-from-here" class="small">여기부터</button>
+      </div>
+      <div class="sing-range">
+        <label for="sing-to">끝</label><input type="range" id="sing-to" min="0" value="0">
+        <span class="sing-time"><input type="number" id="sing-to-m" min="0" inputmode="numeric" aria-label="끝 분">분 <input type="number" id="sing-to-s" step="any" inputmode="decimal" aria-label="끝 초">초</span>
+        <button id="sing-to-here" class="small">여기까지</button>
       </div>
       <div class="sing-set">
         <label>음정 난이도 <select id="sing-level-pitch"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">엄격</option></select></label>
@@ -470,7 +488,7 @@
       <details>
         <summary>사용 방법</summary>
         <ul>
-          <li><b>노래 연습</b>: 음원을 고르고 이어폰으로 들으며 부르면 음정과 박자를 점수로 알려 줍니다. 스피커로 틀면 원곡 소리가 마이크에 들어가 점수가 맞지 않습니다. 블루투스보다 유선 이어폰이 지연이 적습니다. 반주가 섞인 음원에서 멜로디를 찾는 것이라 틀릴 수 있고, 보컬이 크고 반주가 단순할수록 정확합니다. 보컬만 있는 파일이 있으면 그것이 가장 좋습니다.</li>
+          <li><b>노래 연습</b>: 음원을 고르고 이어폰으로 들으며 부르면 음정과 박자를 점수로 알려 줍니다. 스피커로 틀면 원곡 소리가 마이크에 들어가 점수가 맞지 않습니다. 블루투스보다 유선 이어폰이 지연이 적습니다. 일부만 부를 때는 막대로 대강 잡고 분·초 칸에 숫자를 넣어 맞추세요. 0.1초까지 되고, 위아래 화살표로 1초씩(Shift와 함께는 0.1초씩) 옮길 수 있습니다. 반주가 섞인 음원에서 멜로디를 찾는 것이라 틀릴 수 있고, 보컬이 크고 반주가 단순할수록 정확합니다. 보컬만 있는 파일이 있으면 그것이 가장 좋습니다.</li>
           <li><b>난이도</b>: 만점으로 보는 폭이 음정은 쉬움 60 · 보통 40 · 엄격 20센트, 박자는 0.20 · 0.12 · 0.07초입니다. 부른 뒤에 바꿔도 다시 매겨집니다.</li>
           <li><b>녹음만 하기</b>: 키를 분석하지 않고 마이크나 탭 소리를 파일로 저장합니다.</li>
           <li><b>마이크로 듣기</b>: 스피커로 음악을 틀면 됩니다. 어떤 앱이든 동작하지만 주변이 조용할수록 정확합니다.</li>

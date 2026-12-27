@@ -2,7 +2,7 @@
 const Sing = (() => {
   const RATE = 44100, MAX_MIN = 10, LEAD = 2.5; // 구간이 시작되기 전에 들려주는 길이(초)
   const MP3_DELAY = 0.025; // mp3로 바꾸면 소리가 이만큼 뒤로 밀린다
-  const ids = ['open', 'close', 'pick', 'pick-btn', 'file', 'shelf', 'shelf-empty', 'keep', 'usage', 'work', 'name', 'other', 'roll', 'map', 'now', 'from', 'to', 'from-t', 'to-t', 'from-here', 'to-here', 'whole',
+  const ids = ['open', 'close', 'pick', 'pick-btn', 'file', 'shelf', 'shelf-empty', 'keep', 'usage', 'work', 'name', 'other', 'roll', 'map', 'now', 'from', 'to', 'from-m', 'from-s', 'to-m', 'to-s', 'from-here', 'to-here', 'whole',
     'level-pitch', 'level-time', 'vol', 'play', 'go', 'status', 'result', 'total', 'bars', 'summary', 'advice', 'weak', 'weak-head', 'hear-mine', 'hear-both', 'save', 'takes', 'takes-box'];
   const ui = Object.fromEntries(ids.map((id) => [id, $('sing-' + id)]));
 
@@ -154,8 +154,39 @@ const Sing = (() => {
   function setRange(a, b) {
     a = Math.max(0, Math.min(a, song.duration - 3)); b = Math.min(song.duration, Math.max(b, a + 3));
     ui.from.value = Math.round(a * 10); ui.to.value = Math.round(b * 10);
-    ui['from-t'].textContent = clock(a); ui['to-t'].textContent = clock(b);
+    range().forEach((t, i) => { const k = i ? 'to' : 'from', n = Math.round(t * 10); ui[k + '-m'].value = Math.floor(n / 600); ui[k + '-s'].value = (n % 600) / 10; });
     draw();
+  }
+  const exact = (t) => { const n = Math.round(t * 10); return clock(Math.floor(n / 10)) + (n % 10 ? `.${n % 10}` : ''); }; // 1:20.5처럼 0.1초까지
+  // 분·초 칸을 적용한다. 입력한 쪽은 그대로 두고, 순서가 뒤바뀌면 길이를 지켜 통째로, 3초보다 짧아지면 3초가 되게 반대쪽을 옮긴다
+  function typed(k, step = 0) {
+    const [a, b] = range(), m = ui[k + '-m'].valueAsNumber, s = ui[k + '-s'].valueAsNumber, last = +ui.to.max / 10;
+    const t = (m || 0) * 60 + (s || 0) + step;
+    if ((m !== m && s !== s) || Math.abs(t - (k === 'from' ? a : b)) < 0.05) { setRange(a, b); return; } // 둘 다 비웠거나 바뀐 것이 없다
+    const x = k === 'from' ? Math.max(0, Math.min(t, last - 3)) : Math.max(3, Math.min(t, last));
+    if (k === 'from') setRange(x, b >= x + 3 ? b : x + (b <= x ? b - a : 3));
+    else setRange(a <= x - 3 ? a : x - (a >= x ? b - a : 3), x);
+    const [c, d] = range(), long = Math.round((d - c) * 10) / 10;
+    if (!playing && c !== a) seek(c);
+    if (busy) return;
+    let text = `구간을 ${exact(c)}~${exact(d)}로 정했습니다 (${long < 60 ? '' : `${Math.floor(long / 60)}분 `}${+(long % 60).toFixed(1)}초).`;
+    if (t > x + 0.05) text += k === 'from' ? ' 곡이 끝나기 3초 전까지만 시작으로 정할 수 있습니다.' : ` 곡 길이가 ${exact(last)}입니다.`;
+    else if (k === 'to' && t < 3) text += ' 구간은 3초 이상이어야 합니다.';
+    else if (k === 'from' ? d !== b : c !== a) text += k === 'from' ? ' 끝도 함께 옮겼습니다.' : ' 시작도 함께 옮겼습니다.';
+    say(text);
+  }
+  for (const k of ['from', 'to']) {
+    const box = ui[k + '-m'].parentNode;
+    box.addEventListener('focusin', (e) => e.target.select());
+    // 분을 넣고 초로 넘어가는 사이에 적용하면 반대쪽이 밀리므로, 두 칸을 모두 떠날 때 적용한다. 다른 창으로 잠깐 간 것은 떠난 것이 아니다
+    box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget) && document.activeElement !== e.target) typed(k); });
+    box.addEventListener('keydown', (e) => {
+      const way = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
+      if (!way && e.key !== 'Enter') return;
+      e.preventDefault();
+      typed(k, way * (e.target === ui[k + '-m'] ? 60 : e.shiftKey ? 0.1 : 1));
+      e.target.select();
+    });
   }
   ui.from.oninput = () => { const [a, b] = range(); setRange(a, Math.max(b, a + 3)); if (!playing) seek(range()[0]); };
   ui.to.oninput = () => { const [a, b] = range(); setRange(Math.min(a, b - 3), b); };
