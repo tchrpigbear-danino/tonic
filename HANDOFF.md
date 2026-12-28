@@ -12,7 +12,7 @@ npm test
 npm start        # http://localhost:5173
 ```
 
-git에 없는 것은 따로 옮겨야 한다: `CLAUDE.local.md`(서버 정보), `samples/`(시험 음원), `.claude/launch.json`(미리보기 설정). 같은 컴퓨터의 같은 폴더에서 이어 가면 그대로 있다.
+git에 없는 것은 따로 옮겨야 한다: `CLAUDE.local.md`(서버 정보), `samples/`(시험 음원, 보컬 분리 모델과 시험 코드), `.claude/launch.json`(미리보기 설정). 같은 컴퓨터의 같은 폴더에서 이어 가면 그대로 있다.
 `npm run accuracy`와 `npm test -- --real`에는 ffmpeg가 필요하다.
 
 ## 구조
@@ -92,24 +92,52 @@ git에 없는 것은 따로 옮겨야 한다: `CLAUDE.local.md`(서버 정보), 
 ## 다음 할 일
 
 1. **실제 적중률 측정 (진행 중, 곡을 기다리는 상태)**: 키를 아는 곡 20~30개를 `samples/`에 넣고 `samples/answers.csv`에 `파일이름,키`를 적은 뒤 `npm run accuracy`. 틀린 유형을 보고 엔진을 조정한다. 도구는 준비됐고, 실제 곡으로 확인한 것은 B major 한 곡뿐이다.
-2. 노래 연습을 실제 곡으로 써 보고 `melody.js`의 값(`WIN`, `DECAY`, `GAMMA`, `push`, `LEVELS`)을 다시 고른다. 멜로디가 자주 틀리면 아래 "MR 만들기"의 보컬 분리를 멜로디 찾기에도 쓴다
+2. 노래 연습을 실제 곡으로 써 보고 `melody.js`의 값(`WIN`, `DECAY`, `GAMMA`, `push`, `LEVELS`)을 다시 고른다. 멜로디가 틀리는 문제는 아래 "MR 만들기"의 보컬 분리를 쓰면 크게 줄어든다(시험함). 값을 고르기 전에 이것부터 정한다
 3. 작은 기능 후보: 튜너, 메트로놈·탭 템포·BPM 절반/두 배, 셋리스트, 음역에 맞는 키 추천, 결과 공유 링크
 4. 기반: 오프라인 설치(서비스 워커), 푸시 전 자동 시험(GitHub Actions)
 
 3~4번은 제안만 한 상태이고 진행하기로 정한 것은 아니다.
 
-## MR 만들기 (2026-12-28 조사만 함)
+## MR 만들기 (2026-12-28 시험함, 앱에는 아직 없음)
 
-노래에서 목소리를 빼고 반주만 남기는 기능. 브라우저 안에서 할 수 있다. **아직 만들지 않았고, 모델을 내려받아 시험하지도 않았다.** 아래 수치는 각 배포 페이지에 적힌 값이다.
+노래에서 목소리를 빼고 반주만 남기는 기능. 브라우저 안에서 되는 것을 실제 곡 하나로 확인했다. **앱에 넣는 것은 아직 정하지 않았다.**
+
+### 시험 결과
+
+`UVR-MDX-NET-Inst_HQ_3`(67MB)를 `onnxruntime-web` 1.31.1로 돌렸다. 곡은 `song1.wav`(4분 57초, 모노), 컴퓨터는 M1 Pro·메모리 32GB, 브라우저는 데스크톱 앱에 든 Chrome 156.
+
+| 잰 것 | 결과 |
+|---|---|
+| 그래픽 칩(WebGPU) | 5.9초 토막 하나에 0.9초. 곡 전체 58초(토막 겹침 6%), 71초(겹침 25%) |
+| CPU만 | 토막 하나에 스레드 4개로 5.5초, 1개로 19.9초. 곡 전체면 약 5분과 18분(계산값). 여러 스레드에는 COOP·COEP 헤더가 필요한데 지금 사이트에는 없다 |
+| 메모리 | 그래픽 쪽 1.9GB. `storageBufferCacheMode: 'simple'`이면 속도와 결과가 같고 1.6GB 안팎. 화면 쪽은 5분 곡에서 0.9GB 안팎 |
+| 사이트 보안 설정 | `deploy/headers.conf`를 그대로 붙여도 돈다. 고칠 것 없음 |
+| 목소리가 빠진 정도 | 목소리 배음이 가운데값으로 23dB 줄었다. 간주는 원곡과 -28~-33dB 차이로 거의 그대로다 |
+| 멜로디 찾기 | 아래 참고 |
+
+- **노래 연습의 멜로디를 보컬만 남긴 소리에서 찾으면 크게 좋아진다.** 원곡 가수의 노래를 그대로 채점했을 때 곡 전체가 78점에서 92점, 1:00~2:00은 87점에서 100점이 됐다(난이도 보통). 노래가 없는 동안 지어낸 멜로디는 63%에서 0%가 됐다. 지금 방식으로는 잘 불러도 이 곡에서 80점 안팎이 한계라는 뜻이다.
+- 화음을 함께 부르는 대목(이 곡은 3:03~3:44)은 보컬만 남겨도 두 목소리 사이를 오가서 17~65점이 나온다.
+- 기준으로 쓴 높이는 뽑은 보컬을 `Melody.voice`로 잰 것이다. 사람이 적은 정답이 아니다.
+- **확인하지 못한 것**: 다른 곡과 스테레오 원곡, 사람 귀로 들은 음질, iPad·iPhone·Safari, 메모리가 작은 컴퓨터. 태블릿은 메모리 때문에 안 될 수 있다.
+
+### 넣을 때 알아 둘 것
+
+- 모델은 GitHub 릴리스에서 브라우저가 바로 받을 수 없다(CORS 헤더가 없다). `vendor/`에 두면 푸시만으로 배포되고 30일 캐시된다. GitHub 파일 한도는 100MB다. 실행기는 `ort.webgpu.min.mjs`와 `ort-wasm-simd-threaded.asyncify.{mjs,wasm}`(29MB, 압축하면 7MB) 세 파일이면 된다. nginx가 `.mjs`를 자바스크립트로 내보내는지 먼저 확인한다.
+- 입력은 44.1kHz 스테레오, `n_fft` 6144, `hop` 1024, 프레임 256개, 실수·허수를 나눈 `[1, 4, 3072, 256]`. 아래 세 칸(0~2)은 0으로 비운다. 출력은 반주이고 **1.0224를 곱해야** 원곡과 크기가 맞는다. 보컬은 원곡에서 그 값을 뺀 것이다. 곱한 뒤 최대값이 1을 조금 넘을 수 있다.
+- 토막 겹침은 25%와 6%의 품질이 같았다(정답을 아는 합성 곡에서 반주 SDR 20.8과 20.7dB. 목소리도 같은 모델이 뽑은 것이라 실제보다 좋게 나온 값이다). 6%로 한다.
+- `storageBufferCacheMode: 'disabled'`는 오류로 멈춘다.
+- 시험 코드와 모델은 `samples/mr-test/`에 있다(git 제외, 106MB). `node samples/mr-test/server.js`로 켜고, 쓰는 법은 그 파일 첫머리에 있다. `page/mr-core.mjs`가 앞뒤 계산이고 `check-core.mjs`로 맞는지 확인한다.
+- UVR 표기를 앱과 README에 넣는다.
+
+### 모델 비교
+
+아래 수치는 각 배포 페이지에 적힌 값이다. 내려받아 시험한 것은 첫 줄의 `Inst_HQ_3`뿐이다.
 
 | 모델 | 받는 크기 | 사용 조건 | 메모 |
 |---|---|---|---|
-| [UVR MDX-Net](https://github.com/Anjok07/ultimatevocalremovergui) `UVR-MDX-NET-Inst_HQ_3` / `UVR_MDXNET_KARA_2` | 67MB / 53MB | README가 다른 앱에서 모델을 쓸 때 출처를 밝히고 MIT를 지키라고 한다. 모델 저장소에 라이선스 파일은 없다 | 먼저 시험할 후보 |
+| [UVR MDX-Net](https://github.com/Anjok07/ultimatevocalremovergui) `UVR-MDX-NET-Inst_HQ_3` / `UVR_MDXNET_KARA_2` | 67MB / 53MB | README가 다른 앱에서 모델을 쓸 때 출처를 밝히고 MIT를 지키라고 한다. 모델 저장소에 라이선스 파일은 없다 | `Inst_HQ_3`를 시험했다 |
 | [Spleeter](https://github.com/deezer/spleeter) 2stems (fp16) | 38MB | 논문에 모델도 MIT라고 적혀 있다 | 가장 가볍고 빠르다(CPU 한 스레드로 곡 길이의 0.07배). 보컬 SDR 6.6~6.9dB로 음질은 낮은 편 |
 | [HTDemucs](https://huggingface.co/adefossez/HTDemucs) | 126~172MB | 만든 사람이 모델 카드에서 라이선스를 지웠고 문의에 답이 없다 | 보컬 SDR 약 8.8dB. 조건이 분명해지기 전에는 공개 사이트에 넣지 않는다 |
 | [Mel-Band RoFormer](https://huggingface.co/audiojs/mel-roformer) | 464MB | 배포 페이지에 MIT | 보컬 SDR 약 12dB로 가장 좋다. M4 Max에서도 4초 나아가는 데 약 3초 걸린다 |
 
-- 실행기는 `onnxruntime-web`(MIT)의 WebGPU. CSP가 `connect-src 'self'`라서 모델을 `vendor/`에 두면 서버 설정을 바꾸지 않아도 된다(GitHub 파일 한도 100MB).
-- 얻는 것이 두 가지다. 반주만 들으며 연습할 수 있고, 목소리만 남긴 소리로 멜로디를 찾으면 노래 연습의 가장 큰 약점(반주로 튀는 것)이 줄어든다.
-- 먼저 잴 것: 실제 곡 한 곡에 걸리는 시간, iPad에서 메모리가 버티는지, 음질(사용자가 들어 보고 고른다).
-- 지금 바로 필요하면 Logic Pro의 Stem Splitter로 만들 수 있다(M1 이상 Mac, 오디오 리전을 Control-클릭 → 프로세싱 → Stem Splitter).
+지금 바로 필요하면 Logic Pro의 Stem Splitter로 만들 수 있다(M1 이상 Mac, 오디오 리전을 Control-클릭 → 프로세싱 → Stem Splitter).
