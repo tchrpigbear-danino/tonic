@@ -9,13 +9,13 @@ const Sing = (() => {
   let song = null; // { id, name, row, buf, duration, midi, cand, notes, lo, hi, voiced(멜로디를 목소리에서만 찾았는지), mr }. mr: { buf, skip(앞에서 건너뛸 초), file(mp3) }
   let take = null; // { id, songId, at, from, to, start, mine(높이 줄), cmp } + 소리 voice { buf, start }
   let scored = null; // 지금 난이도로 매긴 take의 점수
-  let ac = null, playing = null, mic = null, pos = 0, view = 0, live = [], loading = 0, busy = false, making = null;
+  let ac = null, playing = null, mic = null, pos = 0, view = 0, live = [], loading = 0, target = null, busy = false, making = null; // target: 지금 여는 중인 보관함 곡의 id
 
   const say = (text, error) => { ui.status.textContent = text; ui.status.classList.toggle('error', !!error); };
   const NOTE = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
   const noteName = (m) => { const n = Math.round(m); return NOTE[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1); };
   const title = (s) => s.name.replace(/\.[^.]+$/, '');
-  const why = (e) => (e && e.name === 'NotAllowedError' ? '마이크 권한이 허용되지 않아 시작하지 못했습니다.' : (e && e.message) || String(e));
+  const why = (e) => (e && e.name === 'NotAllowedError' ? '마이크 ' : '') + (INPUT_ERRORS[e && e.name] || (e && e.message) || String(e));
   const range = () => [+ui.from.value / 10, +ui.to.value / 10];
   const level = () => ({ pitch: ui['level-pitch'].value, time: ui['level-time'].value });
 
@@ -39,7 +39,7 @@ const Sing = (() => {
   }
   // 계산 워커는 한 번 켜서 계속 쓴다. 다 부르고 나서야 못 여는 일이 없게 부르기 전에 미리 부른다
   function boot() {
-    return (booting ??= start('sing-worker.js?v=9').then((w) => {
+    return (booting ??= start('sing-worker.js?v=10').then((w) => {
       w.onerror = (e) => { for (const a of asks.values()) a.reject(new Error(e.message || '계산하다가 멈췄습니다. 다시 해 주세요.')); asks.clear(); w.terminate(); booting = null; };
       w.onmessage = ({ data }) => {
         const a = asks.get(data.n);
@@ -70,6 +70,7 @@ const Sing = (() => {
     cancelMr();
     halt(); dropMic();
     if (ac) { ac.close().catch(() => {}); ac = null; }
+    say('');
     document.body.classList.remove('singing');
     $('sing').hidden = true;
   }
@@ -82,7 +83,7 @@ const Sing = (() => {
   async function showShelf() {
     const list = await Shelf.songs();
     ui['shelf-empty'].hidden = list.length > 0;
-    ui.usage.textContent = list.length ? `음원 ${list.length}개 · ${mb(list.reduce((a, s) => a + s.size + (s.mr || 0), 0))}` : '';
+    ui.usage.textContent = list.length ? `음원 ${list.length}개 · 연습 녹음까지 ${mb(await Shelf.used())}` : '';
     ui.shelf.replaceChildren(...list.map((s) => {
       const li = make('li'), text = make('div', 'song-text'), acts = make('div', 'acts');
       const bits = [s.kind === 'rec' ? '녹음' : '음원', s.duration ? clock(s.duration) : '', mb(s.size), s.mr ? 'MR 있음' : '', s.best != null ? `최고 ${s.best}점` : '', s.kept === false ? '창을 닫으면 사라짐' : ''];
@@ -92,6 +93,7 @@ const Sing = (() => {
       button('키 분석', async () => { const blob = await Shelf.file(s.id); if (!blob) return; close(); analyzeFile(new File([blob], s.name, { type: blob.type })); });
       button('삭제', async () => {
         if (!confirm(`"${title(s)}"과(와) 이 곡의 연습 기록을 이 브라우저에서 지울까요? 되돌릴 수 없습니다.`)) return;
+        if (target === s.id) { loading++; say(''); } // 여는 중이던 곡이면 그만 연다
         await Shelf.removeSong(s.id).catch((e) => say(why(e), true));
         showShelf();
       });
@@ -128,6 +130,7 @@ const Sing = (() => {
   // 음원을 풀고 멜로디를 찾는다. 전에 찾아 둔 것이 있으면 그것을 쓴다.
   async function load(row, file) {
     const job = ++loading, stale = () => job !== loading;
+    target = row && row.id;
     cancelMr();
     try {
       say('음원을 읽는 중…');
@@ -154,14 +157,14 @@ const Sing = (() => {
       song = next;
       row.usedAt = Date.now(); row.duration = buf.duration;
       Shelf.update(row);
-      take = scored = null; live = []; pos = 0; view = 0;
+      take = scored = null; live = []; pos = 0; view = 0; shown = 30;
       ui.name.textContent = title(row);
       ui.track.value = song.mr && row.track !== 'song' ? 'mr' : 'song';
       for (const k of ['from', 'to']) ui[k].max = Math.floor(buf.duration * 10);
       setRange(0, buf.duration);
       showSong(); showMr(); showPlay(); draw(); showTakes();
       boot().catch(() => {}); // 안 되면 노래 시작을 누를 때 다시 해 보고 알린다
-      say(row.kept === false && Shelf.keep ? '이 브라우저에 자리가 모자라 음원을 보관하지 못했습니다. 연습은 할 수 있습니다.' : '이어폰을 꽂고 "노래 시작"을 누르세요. 일부만 부르려면 구간을 먼저 정하세요.');
+      say(row.kept === false && Shelf.keep ? '이 창에서는 음원을 보관하지 못했습니다(자리가 모자라거나 개인정보 보호 창일 때 그렇습니다). 연습은 할 수 있습니다.' : '이어폰을 꽂고 "노래 시작"을 누르세요. 일부만 부르려면 구간을 먼저 정하세요.');
     } catch (e) { if (!stale()) say(why(e), true); }
   }
 
@@ -218,11 +221,19 @@ const Sing = (() => {
 
   // ───────── 재생 ─────────
 
+  // 소리를 켠다. 통화 중이거나 브라우저가 막아서 켜지지 않으면 언제까지나 기다리지 않고 알린다
   async function audio() {
     if (!ac || ac.state === 'closed') ac = new AudioContext({ latencyHint: 'interactive' });
-    if (ac.state !== 'running') await ac.resume();
-    return ac;
+    const c = ac, limit = performance.now() + 8000;
+    if (c.state !== 'running') c.resume().catch(() => {});
+    while (c.state !== 'running') {
+      if (ac !== c) throw null; // 기다리는 사이 화면을 닫았다
+      if (performance.now() > limit) throw new Error('소리를 켜지 못했습니다. 통화 중이 아닌지 확인하고 다시 눌러 주세요.');
+      await new Promise((r) => setTimeout(r, 20));
+    }
   }
+  // 휴대폰은 다른 앱에 갔다 오면 소리가 멈춰 있을 수 있다
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && ac && ac.state !== 'running') ac.resume().catch(() => {}); });
   function source(buf, when, at, gain) {
     const s = ac.createBufferSource(), g = ac.createGain();
     s.buffer = buf; g.gain.value = gain;
@@ -230,7 +241,7 @@ const Sing = (() => {
     s.start(when + Math.max(0, -at), Math.max(0, at));
     return { s, g };
   }
-  const now = () => (playing ? Math.max(0, Math.min(song.duration, playing.at + Math.max(0, ac.currentTime - playing.t0))) : pos);
+  const now = () => (playing ? Math.max(0, Math.min(song.duration, playing.at + Math.max(0, (ac ? ac.currentTime : 0) - playing.t0))) : pos);
 
   const track = () => (song.mr ? ui.track.value : 'song'); // 들으며 부를 소리: 원곡('song')이나 MR('mr')
   const alone = (which) => which === 'song' || which === 'mr';
@@ -242,10 +253,11 @@ const Sing = (() => {
     const want = (playing = { which, at: from, t0: Infinity, end: end ?? song.duration, nodes: [] });
     showPlay();
     try {
-      let voice = null;
-      if (!alone(which)) { voice = await voiceOf(take); if (!voice) throw new Error('내 노래 녹음이 남아 있지 않습니다.'); }
-      await audio();
+      // 소리는 누른 순간에 켠다. 사파리는 녹음을 읽느라 조금만 늦어도 켜 주지 않는다
+      const [voice] = await Promise.all([alone(which) ? null : voiceOf(take), audio()]);
       if (playing !== want) return;
+      if (!alone(which) && !voice) throw new Error('내 노래 녹음이 남아 있지 않습니다.');
+      if (ui.status.classList.contains('error')) say(''); // 앞서 실패했다는 안내를 남겨 두지 않는다
       want.t0 = ac.currentTime + 0.08;
       const vol = +ui.vol.value / 100;
       if (which !== 'mine') want.nodes.push((want.song = backing(which.endsWith('mr') ? 'mr' : 'song', want.t0, from, voice ? vol * 0.7 : vol)));
@@ -285,12 +297,14 @@ const Sing = (() => {
   ui.vol.oninput = () => { if (playing && playing.song) playing.song.g.gain.value = +ui.vol.value / 100; };
   function seek(t) { if (mic) return; const was = playing; halt(); pos = Math.max(0, Math.min(song.duration, t)); if (was) play(was.which, pos, was.end); else { view = null; draw(); } }
 
+  let frame = 0;
   function loop() {
+    cancelAnimationFrame(frame); // 재생하는 동안 자리를 옮기면 다시 불린다. 겹쳐 돌지 않게 한다
     if (!playing) return;
     const t = now();
     if (!mic && t >= playing.end) { const back = range()[0]; halt(); pos = playing ? pos : back; draw(); return; }
     draw();
-    requestAnimationFrame(loop);
+    frame = requestAnimationFrame(loop);
   }
 
   // ───────── 부르기 ─────────
@@ -300,15 +314,17 @@ const Sing = (() => {
   async function sing() {
     if (busy || making || !song) return;
     settle(); halt();
+    if (!song.notes.some((n) => n.t + n.d > range()[0] && n.t < range()[1])) { say('이 구간에서는 원곡 멜로디를 찾지 못했습니다. 노래가 나오는 곳으로 구간을 옮겨 주세요.', true); return; }
     busy = true; ui.go.disabled = true;
     const job = loading, m = { parts: [], n: 0, first: null, peak: 0 };
     try {
       await boot();
       say('마이크를 켜는 중…');
       m.stream = await openInput('mic');
+      if (job !== loading) throw null; // 권한을 묻는 사이 화면을 닫았다
       await audio();
-      await ac.audioWorklet.addModule('recorder-worklet.js?v=9');
-      if (job !== loading) throw null; // 기다리는 사이 화면을 닫았다
+      await addRecorder(ac);
+      if (job !== loading) throw null;
       const [from, to] = range(), at = Math.max(0, from - LEAD), wait = from - at < 2 ? 3 : 0.4; // 곡 첫머리부터면 3초 세고 시작한다
       const node = new AudioWorkletNode(ac, 'recorder', { numberOfInputs: 1, numberOfOutputs: 1, processorOptions: { size: 2048, stamp: true } }), mute = ac.createGain();
       mute.gain.value = 0;
@@ -327,12 +343,12 @@ const Sing = (() => {
       playing.nodes.push((playing.song = backing(track(), t0, at, +ui.vol.value / 100)));
       document.body.classList.add('sing-on');
       ui.go.textContent = '노래 끝내기';
-      showPlay(); holdScreen(); loop(); showTakes();
+      showPlay(); holdScreen('sing'); loop(); showTakes();
       if (window.innerWidth < 700) ui.roll.scrollIntoView({ block: 'start', behavior: 'smooth' });
     } catch (e) {
       if (m.stream) m.stream.getTracks().forEach((t) => t.stop());
       mic = null; halt();
-      if (e) say(why(e), true);
+      if (job === loading) say(why(e), true);
     } finally { busy = false; ui.go.disabled = false; }
   }
 
@@ -346,12 +362,12 @@ const Sing = (() => {
     m.peak = Math.max(m.peak, peak);
     const rate = ac.sampleRate, t = songAt(m, m.n) - 0.05; // 지금 귀에 들리는 원곡의 자리
     if (t > m.to + 0.8) { finish(); return; }
-    const k = m.parts.length, z = new Float32Array(4096);
-    z.set(m.parts[k - 1], 2048); if (k > 1) z.set(m.parts[k - 2]);
+    const k = Math.ceil((rate * 0.085) / x.length), z = new Float32Array(k * x.length), last = m.parts.slice(-k); // 최근 85ms
+    last.forEach((c, i) => z.set(c, (k - last.length + i) * x.length));
     const p = Melody.hear(z, rate);
     live.push([t, p]);
     if (t < m.from) { say(`${Math.max(1, Math.ceil(m.from - t))}초 뒤에 시작합니다`); return; }
-    const want = song.midi[Math.round(t / Melody.HOP)], loud = peak > 0.98 ? ' · 소리가 너무 큽니다. 마이크에서 조금 떨어지세요.' : '';
+    const want = noteAt(t), loud = peak > 0.98 ? ' · 소리가 너무 큽니다. 마이크에서 조금 떨어지세요.' : '';
     let text = `${clock(t)} 부르는 중`;
     if (want === want) text += ` · 원곡 ${noteName(want)}`;
     if (p === p) {
@@ -360,6 +376,7 @@ const Sing = (() => {
     }
     say(text + loud);
   }
+  const noteAt = (t) => song.midi[Math.round(t / Melody.HOP)] ?? NaN; // 원곡의 그 순간 높이. 쉬는 곳과 곡이 끝난 뒤는 NaN
   // 녹음의 sample번째 소리가 원곡의 몇 초에 부른 것인지
   const songAt = (m, sample) => m.at + (m.first + sample) / ac.sampleRate - m.t0 - m.delay;
 
@@ -369,7 +386,7 @@ const Sing = (() => {
     mic = null;
     m.stream.getTracks().forEach((t) => t.stop());
     m.input.disconnect(); m.node.port.onmessage = null; m.node.disconnect();
-    if (wakeLock) wakeLock.release().catch(() => {});
+    freeScreen('sing');
     document.body.classList.remove('sing-on');
     ui.go.textContent = '노래 시작';
     halt();
@@ -381,7 +398,7 @@ const Sing = (() => {
     if (!m || m.first == null) { say('마이크에서 소리가 들어오지 않았습니다.', true); return; }
     const rate = ac.sampleRate, start = songAt(m, 0), to = Math.min(m.to, end), job = loading;
     pos = m.from; view = null; draw();
-    if (to - m.from < 3) { say('너무 짧게 불렀습니다. 3초 이상 불러 주세요.', true); return; }
+    if (to - m.from < 2.95) { say('너무 짧게 불렀습니다. 3초 이상 불러 주세요.', true); return; }
     if (m.peak < 0.004) { say('마이크에서 소리가 들어오지 않았습니다. 다른 마이크가 골라져 있지 않은지 확인해 주세요.', true); return; }
     const x = new Float32Array(m.n);
     let p = 0;
@@ -389,7 +406,7 @@ const Sing = (() => {
     busy = true; ui.go.disabled = true;
     try {
       const mine = song;
-      const judge = () => { const copy = x.slice(); return ask({ type: 'compare', samples: copy, sampleRate: rate, start, from: m.from, to, cand: mine.cand }, [copy.buffer], (q) => say(`내 노래를 원곡과 견주는 중… ${Math.round(q * 100)}%`)); };
+      const judge = () => { const copy = x.slice(); return ask({ type: 'compare', samples: copy, sampleRate: rate, start, from: m.from, to, cand: mine.cand }, [copy.buffer], (q) => { if (job === loading) say(`내 노래를 원곡과 견주는 중… ${Math.round(q * 100)}%`); }); };
       const r = await judge().catch(judge); // 애써 부른 것을 잃지 않게 한 번 더 해 본다
       if (job !== loading) return;
       if (r.silent || r.cmp.phrases.every((ph) => ph.sung < 0.15)) { say('노래하는 목소리를 찾지 못했습니다. 마이크에 조금 더 가까이서 불러 주세요.', true); return; }
@@ -401,7 +418,7 @@ const Sing = (() => {
       say('');
       ui.result.scrollIntoView({ block: 'start', behavior: 'smooth' });
       keepTake(take);
-    } catch (e) { say(why(e), true); } finally { busy = false; ui.go.disabled = false; }
+    } catch (e) { if (job === loading) say(why(e), true); } finally { busy = false; ui.go.disabled = false; }
   }
 
   // 부른 결과와 녹음(mp3로 줄여서)을 보관한다
@@ -411,7 +428,8 @@ const Sing = (() => {
     if (scored.total > (s.best ?? -1)) { s.best = scored.total; Shelf.update(s); }
     await Shelf.addTake(row);
     showTakes();
-    try { await Shelf.addTake(row, { blob: await encode(t), start: t.start - MP3_DELAY, gain: t.voice.gain }); } catch (e) { console.error(e); }
+    const kept = await encode(t).then((blob) => Shelf.addVoice(t.id, { blob, start: t.start - MP3_DELAY, gain: t.voice.gain })).catch((e) => { console.error(e); return false; });
+    if (!kept && Shelf.keep && s.kept !== false && take === t && !mic && !busy) say('이번 녹음은 이 브라우저에 보관하지 못해 창을 닫으면 사라집니다. 남기려면 "내 노래 mp3로 저장"을 누르세요.');
   }
   // 내 노래를 mp3로 줄인다. 실패하면 비워 두어, 저장을 누를 때 다시 해 본다
   function encode(t) {
@@ -478,7 +496,7 @@ const Sing = (() => {
     if (job.worker) job.worker.terminate(); // 모델이 쓰던 메모리를 돌려받는다
     if (making !== job) return;
     making = null;
-    if (wakeLock) wakeLock.release().catch(() => {});
+    freeScreen('mr');
     showMr();
   }
   addEventListener('beforeunload', (e) => { if (making) { e.preventDefault(); e.returnValue = ''; } });
@@ -490,9 +508,9 @@ const Sing = (() => {
     if (making || busy || mic || !song) return;
     const s = song, job = (making = {}), gone = () => making !== job;
     const tell = (text, part) => { if (gone()) return; ui['mr-text'].textContent = text; if (part == null) ui['mr-bar'].removeAttribute('value'); else ui['mr-bar'].value = part; };
-    say(''); showMr(); holdScreen(); tell('준비하는 중…');
+    say(''); showMr(); holdScreen('mr'); tell('준비하는 중…');
     try {
-      const w = await start('mr-worker.js?v=9', { type: 'module' });
+      const w = await start('mr-worker.js?v=10', { type: 'module' });
       job.worker = w;
       if (gone()) return;
       const { back, voice, sung } = await new Promise((ok, no) => {
@@ -634,12 +652,13 @@ const Sing = (() => {
     }));
   }
 
+  let shown = 30; // 한 번에 보이는 개수
   async function showTakes() {
     const id = song && song.id, list = id ? await Shelf.takes(id) : [];
     if (!song || song.id !== id) return;
-    ui['takes-box'].hidden = !list.length || !!mic;
+    ui['takes-box'].hidden = !list.length; // 부르는 동안에는 CSS가 가린다
     const name = { easy: '쉬움', normal: '보통', hard: '엄격' };
-    ui.takes.replaceChildren(...list.slice(0, 30).map((t) => {
+    ui.takes.replaceChildren(...list.slice(0, shown).map((t) => {
       const li = make('li'), d = new Date(t.at), text = make('div', 'song-text'), acts = make('div', 'acts');
       if (take && take.id === t.id) li.classList.add('selected');
       text.append(make('b', '', `${t.total}점`), make('span', 'hint', `${d.getMonth() + 1}월 ${d.getDate()}일 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} · ${clock(t.from)}~${clock(t.to)} · 음정 ${t.pitch} 박자 ${t.time ?? '–'} · 난이도 ${name[t.level.pitch]}/${name[t.level.time]}`));
@@ -650,6 +669,12 @@ const Sing = (() => {
       li.append(text, acts);
       return li;
     }));
+    if (list.length > shown) {
+      const li = make('li'), more = make('button', 'small', `이전 기록 ${list.length - shown}개 더 보기`);
+      more.onclick = () => { shown += 100; showTakes(); };
+      li.append(more);
+      ui.takes.append(li);
+    }
   }
 
   // ───────── 그림 ─────────
@@ -695,7 +720,7 @@ const Sing = (() => {
     }
     // 내 목소리. 옥타브가 다르면 원곡 가까이로 옮겨 그린다
     g.globalAlpha = 1; g.strokeStyle = color.me; g.lineWidth = 2.5; g.lineJoin = 'round'; g.beginPath();
-    const center = (song.lo + song.hi) / 2, near = (m, s) => { const r = song.midi[Math.round(s / Melody.HOP)]; const to = r === r ? r : center; return m - 12 * Math.round((m - to) / 12); };
+    const center = (song.lo + song.hi) / 2, near = (m, s) => { const r = noteAt(s), to = r === r ? r : center; return m - 12 * Math.round((m - to) / 12); };
     let pen = null;
     const point = (s, m) => {
       if (m !== m) { pen = null; return; }

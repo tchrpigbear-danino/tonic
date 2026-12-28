@@ -15,15 +15,19 @@ try { answers = JSON.parse(localStorage.getItem(ANSWERS_KEY)) || {}; } catch (_)
 let queue = [], running = false, engineReady = false;
 const waiting = new Map(); // 워커에 보낸 작업의 결과를 기다리는 곳
 
-const worker = new Worker('worker.js?v=9');
+const worker = new Worker('worker.js?v=10');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { engineReady = true; pump(); return; }
+  if (m.type === 'error' && m.source === 'init') { engineFailed(); return; }
   const done = waiting.get(m.n);
   if (!done) return;
   waiting.delete(m.n);
   done(m);
 };
+
+const engineFailed = () => { statusEl.textContent = '분석 엔진을 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.'; };
+worker.onerror = engineFailed;
 
 const keyText = (k) => (k.minor ? NAMES_MINOR : NAMES_MAJOR)[k.pc] + (k.minor ? ' minor' : ' major');
 

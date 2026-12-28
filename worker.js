@@ -1,17 +1,23 @@
 // 키·BPM 분석을 화면과 분리된 스레드에서 실행한다. 실제 로직은 engine.js에 있다.
 // essentia의 웹 빌드는 document가 있다고 가정하므로 워커에서 최소한만 흉내 낸다.
 self.document = { currentScript: { src: new URL('vendor/essentia-wasm.web.js', self.location.href).href } };
-importScripts('vendor/essentia-wasm.web.js', 'vendor/essentia.js-core.js', 'engine.js?v=9');
+importScripts('vendor/essentia-wasm.web.js', 'vendor/essentia.js-core.js', 'engine.js?v=10');
 
 let engine = null;
+const waiting = []; // 엔진을 받는 사이에 온 부탁. 준비되면 차례로 한다
 let song = null, songId = null, songKey = null; // 지금 누적 중인 곡과 그 곡의 최근 판정
+
+const initFailed = (err) => postMessage({ type: 'error', source: 'init', message: String(err) });
+// essentia는 자기 파일을 받다가 끊기면 위쪽에 알리지 않고 그냥 멈춘다. 그때 버려지는 오류를 여기서 받아 알린다
+addEventListener('unhandledrejection', (e) => { if (!engine) initFailed(e.reason); });
 
 EssentiaWASM({ locateFile: (file) => 'vendor/' + file })
   .then((wasm) => {
     engine = createEngine(new Essentia(wasm));
     postMessage({ type: 'ready' });
+    for (const e of waiting.splice(0)) onmessage(e);
   })
-  .catch((err) => postMessage({ type: 'error', source: 'init', message: String(err) }));
+  .catch(initFailed);
 
 const handlers = {
   // 듣는 중: 새로 들어온 소리를 현재 곡에 보태고 결과를 갱신한다.
@@ -67,7 +73,7 @@ const handlers = {
 onmessage = (e) => {
   const m = e.data;
   const fail = (message) => postMessage({ type: 'error', id: m.id, n: m.n, source: m.type, message });
-  if (!engine) { fail('분석 엔진이 아직 준비되지 않았습니다.'); return; }
+  if (!engine) { waiting.push(e); return; }
   try {
     handlers[m.type](m);
   } catch (err) {

@@ -1,7 +1,7 @@
 // 노래를 반주와 목소리로 나눈다. 화면과 분리된 스레드에서 돌고, 소리는 이 기기 밖으로 나가지 않는다.
 // 모델은 Ultimate Vocal Remover의 MDX-Net, 실행기는 onnxruntime-web이다. 끝나면 화면이 이 워커를 끝내 메모리를 돌려받는다.
 import * as ort from './vendor/ort-1.31.1/ort.webgpu.min.js';
-import './mr-core.js?v=9';
+import './mr-core.js?v=10';
 
 const at = (path) => new URL(path, import.meta.url).href, RUNTIME = './vendor/ort-1.31.1/ort-wasm-simd-threaded.asyncify';
 const FILES = [{ url: at(RUNTIME + '.wasm'), size: 28747738 }, { url: at('./vendor/mr/UVR-MDX-NET-Inst_HQ_3.onnx'), size: 66759214 }];

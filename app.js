@@ -43,7 +43,7 @@ let workerReady = false, workerFailed = false;
 let audioStartedAt = 0, audioFallback = false, recovering = false; // 오디오 장치가 응답하지 않을 때의 복구 상태
 let beginSeq = 0; // 시작 요청 번호. 권한을 묻는 사이 취소하거나 다시 누르면 앞선 요청을 버린다.
 
-const worker = new Worker('worker.js?v=9');
+const worker = new Worker('worker.js?v=10');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { workerReady = true; return; }
@@ -63,9 +63,12 @@ worker.onerror = (e) => engineFailed(e.message);
 function engineFailed(message) {
   if (workerReady) { console.error(message); return; } // 실행 중의 오류는 요청별로 처리한다
   workerFailed = true;
+  fileJob = null;
+  if (document.body.classList.contains('reconly')) return; // 녹음만 할 때는 엔진이 필요 없다
   if (guide) closeGuide();
-  stop().then(() => setStatus('분석 엔진을 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.', 'error'));
+  stop().then(sayFailed);
 }
+const sayFailed = () => setStatus('분석 엔진을 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.', 'error');
 
 if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
   el.tab.disabled = true;
@@ -80,16 +83,27 @@ el.tone.onclick = () => { if (shownKey) Music.playTonic(Music.transpose(shownKey
 el.shiftDown.onclick = () => { shift = Math.max(-6, shift - 1); renderShift(); };
 el.shiftUp.onclick = () => { shift = Math.min(6, shift + 1); renderShift(); };
 
-// 듣는 동안 휴대폰 화면이 꺼지지 않게 한다. 지원하지 않는 브라우저에서는 그냥 넘어간다.
-async function holdScreen() {
+// 듣거나 부르거나 MR을 만드는 동안 휴대폰 화면이 꺼지지 않게 한다. 지원하지 않는 브라우저에서는 그냥 넘어간다.
+const awake = new Set(); // 화면을 켜 두어야 하는 일들
+async function holdScreen(what) {
+  if (what) awake.add(what);
+  if (!navigator.wakeLock || wakeLock) return;
   try {
-    if (navigator.wakeLock && !wakeLock) {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
-    }
+    const lock = await navigator.wakeLock.request('screen');
+    if (wakeLock || !awake.size) { lock.release(); return; } // 기다리는 사이 끝났다
+    wakeLock = lock;
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; }); // 다른 창으로 가면 브라우저가 푼다
   } catch (_) {}
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && (ctx || stream)) holdScreen(); });
+function freeScreen(what) {
+  awake.delete(what);
+  if (wakeLock && !awake.size) wakeLock.release().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (awake.size) holdScreen();
+  if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); // 휴대폰은 다른 앱에 갔다 오면 소리 처리가 멈춰 있을 수 있다
+});
 
 // 원판 바깥 테두리가 입력 음량에 따라 밝아진다.
 function setLevel(v) {
@@ -97,27 +111,41 @@ function setLevel(v) {
 }
 
 async function begin(kind) {
-  if (workerFailed) { setStatus('분석 엔진을 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.', 'error'); return; }
-  const seq = ++beginSeq;
+  if (workerFailed) { sayFailed(); return; }
+  const s = await askInput(kind);
+  if (!s) return;
   try {
-    const s = await openInput(kind);
-    if (!s) return;
-    // 권한을 기다리는 사이 취소했거나 다시 눌렀다면 이 소리는 쓰지 않는다.
-    if (seq !== beginSeq) { s.getTracks().forEach((t) => t.stop()); return; }
-    await start(s);
-    if (guide) { guide.step = 1; renderGuide(); setStatus('원곡을 듣는 중입니다.'); }
+    if ((await start(s)) && guide) { guide.step = 1; renderGuide(); setStatus('원곡을 듣는 중입니다.'); }
   } catch (err) {
     beginFailed(err);
   }
 }
 
+const INPUT_ERRORS = {
+  NotAllowedError: '권한이 허용되지 않아 시작하지 못했습니다.',
+  NotFoundError: '마이크를 찾지 못했습니다. 연결되어 있는지 확인해 주세요.',
+  NotReadableError: '소리를 받지 못했습니다. 다른 프로그램이 마이크를 쓰고 있지 않은지 확인해 주세요.',
+};
 function beginFailed(err) {
-  if (err && err.name === 'NotAllowedError') setStatus('권한이 허용되지 않아 시작하지 못했습니다.', 'error');
-  else setStatus('시작하지 못했습니다: ' + (err && err.message ? err.message : err), 'error');
+  setStatus(INPUT_ERRORS[err && err.name] || '시작하지 못했습니다: ' + (err && err.message ? err.message : err), 'error');
 }
 
-// 마이크나 탭 소리를 연다. 탭을 공유했는데 소리가 빠졌으면 알리고 null을 돌려준다.
+// 마이크나 탭 소리를 연다. 권한을 기다리는 사이 취소했거나 다시 눌렀으면 그 소리는 쓰지 않고 null을 돌려준다.
+async function askInput(kind) {
+  const seq = ++beginSeq;
+  try {
+    const s = await openInput(kind);
+    if (!s || seq === beginSeq) return s;
+    s.getTracks().forEach((t) => t.stop());
+  } catch (err) {
+    if (seq === beginSeq) beginFailed(err);
+  }
+  return null;
+}
+
+// 탭을 공유했는데 소리가 빠졌으면 알리고 null을 돌려준다.
 async function openInput(kind) {
+  if (!navigator.mediaDevices) throw new Error('이 브라우저에서는 마이크를 쓸 수 없습니다. Safari나 Chrome에서 열어 주세요.');
   if (kind === 'mic') {
     return navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -130,31 +158,45 @@ async function openInput(kind) {
   return null;
 }
 
-// MediaStream 하나를 받아 수집과 분석을 시작한다.
+const isTab = (s) => s.getVideoTracks().length > 0;
+
+// MediaStream 하나를 받아 수집과 분석을 시작한다. 준비하는 사이 멈추거나 다른 것을 시작했으면 false를 돌려준다.
 async function start(s) {
-  await stop();
+  const stopped = stop(), seq = beginSeq;
+  await stopped;
+  if (seq !== beginSeq) { s.getTracks().forEach((t) => t.stop()); return false; }
   stream = s;
+  s.getAudioTracks()[0].addEventListener('ended', () => { if (stream === s) stop(isTab(s) ? '공유가 끝났습니다.' : '마이크 연결이 끊겼습니다.'); });
   try {
     await openAudio(false);
   } catch (err) {
+    if (seq !== beginSeq) return false;
     await stop(); // 마이크와 오디오 장치를 켜 둔 채로 남기지 않는다
     throw err;
   }
 
-  stream.getAudioTracks()[0].addEventListener('ended', () => stop('공유가 끝났습니다.'));
   timer = setInterval(analyze, ANALYZE_EVERY_MS);
   document.body.classList.add('listening');
-  holdScreen();
+  holdScreen('listen');
   setStatus('듣는 중… 음악을 틀어 주세요.');
+  return true;
 }
+
+// 소리를 받아 적는 부품을 불러온다. 노래 연습(sing.js)도 쓴다.
+// 브라우저는 한 번 받지 못한 주소를 같은 AudioContext에서 다시 받지 않으므로, 실패한 만큼 주소 끝에 &를 붙인다
+const addRecorder = (c) => c.audioWorklet.addModule('recorder-worklet.js?v=10' + '&'.repeat(c.failed || 0)).catch(() => {
+  c.failed = (c.failed || 0) + 1;
+  throw new Error('앱 파일을 받지 못했습니다. 인터넷 연결을 확인하고 다시 해 주세요.');
+});
 
 // 받은 소리를 수집기로 흘려보내는 오디오 경로를 만든다.
 // noSink가 참이면 출력 장치 없이 돌린다 (소리를 내보내지 않으므로 출력 장치가 꼭 필요하지는 않다).
 async function openAudio(noSink) {
-  ctx = noSink ? new AudioContext({ sinkId: { type: 'none' } }) : new AudioContext();
+  const c = (ctx = noSink ? new AudioContext({ sinkId: { type: 'none' } }) : new AudioContext());
   audioStartedAt = performance.now();
   audioFallback = noSink;
-  await ctx.audioWorklet.addModule('recorder-worklet.js?v=9');
+  await addRecorder(c);
+  if (ctx !== c) throw new Error('기다리는 사이 멈췄습니다.'); // 새로 시작한 것이 있다면 그쪽을 건드리지 않는다
   ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
   clearBuffer();
 
@@ -169,7 +211,7 @@ async function openAudio(noSink) {
 // 시작한 지 몇 초가 지나도 오디오 시계가 가지 않으면 출력 장치가 응답하지 않는 것이다.
 // (블루투스 기기가 끊겼을 때 등) 출력 장치 없이 다시 열어 보고, 그래도 안 되면 멈추고 알린다.
 async function recoverAudio() {
-  const old = ctx;
+  const old = ctx, s = stream;
   if (old.state !== 'running') { // 일시정지·중단 상태면 먼저 깨워 본다
     await old.resume().catch(() => {});
     await new Promise((r) => setTimeout(r, 500));
@@ -184,10 +226,11 @@ async function recoverAudio() {
   if (node) node.port.onmessage = null;
   ctx = null;
   await old.close().catch(() => {});
-  if (!stream) return; // 그 사이 정지했다
+  if (stream !== s) return;
   try {
     await openAudio(true);
   } catch (_) {
+    if (stream !== s) return;
     await stop();
     setStatus('오디오 장치가 응답하지 않아 듣지 못했습니다. 스피커·이어폰 연결을 확인하고 다시 시도해 주세요.', 'error');
   }
@@ -208,7 +251,7 @@ async function stop(message) {
   if (guide && (guide.step === 1 || guide.step === 2)) closeGuide(); // 듣는 도중 소리가 끊겼다
   document.body.classList.remove('listening', 'reconly');
   setLevel(0);
-  if (wakeLock) wakeLock.release().catch(() => {});
+  freeScreen('listen');
   if (message) setStatus(message);
 }
 
@@ -485,6 +528,8 @@ function loadStore() {
 function persist() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch (_) {}
 }
+// 다른 창에서 고친 기록을 받아 둔다. 받지 않으면 이 창이 다음에 저장할 때 그 창의 기록을 지운다.
+window.addEventListener('storage', (e) => { if (e.key === STORE_KEY || e.key === null) { store = loadStore(); renderAll(); } });
 
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const keyId = (r) => r.pc + (r.minor ? 'm' : 'M');
@@ -507,6 +552,8 @@ function addHistory(rec) {
   renderAll();
 }
 const findRecord = (sel) => store[sel.list].find((r) => r.id === sel.id);
+// 그 기록과, 저장하거나 비교에 넣어 둔 사본들
+const withCopies = (rec) => [...store.history, ...store.saved, ...store.pairs.flatMap((p) => [p.a, p.b])].filter((r) => r.id === rec.id || r.src === rec.id);
 
 // 분석 결과가 갱신될 때마다 현재 곡의 기록을 만들거나 고친다.
 function recordLive(data) {
@@ -519,13 +566,16 @@ function recordLive(data) {
     addHistory({ id: liveId, name: '', at: Date.now(), ...data });
     return;
   }
-  if (rec.edited) { // 사용자가 키를 직접 고쳤으면 키는 덮어쓰지 않는다
-    rec.strength = data.strength;
-    rec.bpm = data.bpm;
-    rec.mod = data.mod;
-    rec.cents = data.cents;
-  } else {
-    Object.assign(rec, data);
+  // 듣는 도중에 저장한 사본에도 넣는다. 그대로 두면 처음 몇 초의 판정이 남는다
+  for (const r of withCopies(rec)) {
+    if (r.edited) { // 사용자가 키를 직접 고쳤으면 키는 덮어쓰지 않는다
+      r.strength = data.strength;
+      r.bpm = data.bpm;
+      r.mod = data.mod;
+      r.cents = data.cents;
+    } else {
+      Object.assign(r, data);
+    }
   }
   persist();
   // 이름을 입력하는 중일 수 있으므로 목록 전체를 다시 그리지 않고 해당 줄만 고친다.
@@ -619,10 +669,14 @@ function keySelect(rec, onChange) {
   sel.value = keyId(rec);
   sel.style.setProperty('--k-hue', Music.hue(rec));
   sel.onchange = () => {
-    rec.pc = parseInt(sel.value, 10);
-    rec.minor = sel.value.endsWith('m');
-    rec.edited = true;
-    delete rec.adjusted;
+    const was = keyId(rec);
+    for (const r of withCopies(rec)) { // 저장해 둔 사본도 따로 고치지 않았으면 함께 고친다
+      if (keyId(r) !== was) continue;
+      r.pc = parseInt(sel.value, 10);
+      r.minor = sel.value.endsWith('m');
+      r.edited = true;
+      delete r.adjusted;
+    }
     sel.style.setProperty('--k-hue', Music.hue(rec));
     persist();
     onChange();
@@ -648,7 +702,8 @@ function recordRow(rec, list) {
   name.placeholder = '곡 이름 입력';
   name.setAttribute('aria-label', '곡 이름');
   name.oninput = () => {
-    rec.name = name.value;
+    const was = (findRecord({ list, id: rec.id }) || rec).name || '';
+    for (const r of withCopies(rec)) if ((r.name || '') === was) r.name = name.value; // 저장해 둔 사본도 따로 고치지 않았으면 함께 고친다
     persist();
     if (selection.some((s) => s.id === rec.id)) renderCompare();
   };
@@ -772,21 +827,21 @@ function renderCompare() {
 function pairRow(p) {
   const li = make('li');
   const text = make('div', 'ptext');
-  const nameInput = (rec, label) => {
-    const input = make('input');
+  const nameInput = (side, label) => {
+    const rec = p[side], input = make('input');
     input.type = 'text';
     input.value = rec.name || '';
     input.placeholder = label + ' 이름';
     input.setAttribute('aria-label', label + ' 이름');
-    input.oninput = () => { rec.name = input.value; persist(); };
+    input.oninput = () => { (store.pairs.find((x) => x.id === p.id) || p)[side].name = input.value; persist(); };
     return input;
   };
-  const side = (rec, label) => {
+  const half = (side, label) => {
     const d = make('div', 'pside');
-    d.append(nameInput(rec, label), make('b', '', keyLabel(rec)));
+    d.append(nameInput(side, label), make('b', '', keyLabel(p[side])));
     return d;
   };
-  text.append(side(p.a, '원곡'), make('span', 'arrow', '→'), side(p.b, '리메이크'));
+  text.append(half('a', '원곡'), make('span', 'arrow', '→'), half('b', '리메이크'));
   const acts = make('div', 'acts');
   const del = make('button', 'small ghost', '삭제');
   del.onclick = () => {
@@ -883,27 +938,33 @@ rl.importFile.onchange = async () => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
+    const next = { history: [...store.history], saved: [...store.saved], pairs: [...store.pairs] };
     let added = 0;
     for (const list of ['history', 'saved']) {
       for (const raw of Array.isArray(data[list]) ? data[list] : []) {
         const rec = cleanRecord(raw);
-        if (rec && !store[list].some((x) => x.id === rec.id)) { store[list].push(rec); added++; }
+        if (rec && !next[list].some((x) => x.id === rec.id)) { next[list].push(rec); added++; }
       }
-      store[list].sort((x, y) => y.at - x.at);
+      next[list].sort((x, y) => y.at - x.at);
     }
-    store.history.length = Math.min(store.history.length, HISTORY_MAX);
     for (const raw of Array.isArray(data.pairs) ? data.pairs : []) {
       const a = cleanRecord(raw && raw.a), b = cleanRecord(raw && raw.b);
       const id = raw && typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 40) : newId();
-      if (a && b && !store.pairs.some((x) => x.id === id)) {
-        store.pairs.push({ id, at: Number.isFinite(Number(raw.at)) ? Number(raw.at) : Date.now(), a, b });
+      if (a && b && !next.pairs.some((x) => x.id === id)) {
+        next.pairs.push({ id, at: Number.isFinite(Number(raw.at)) ? Number(raw.at) : Date.now(), a, b });
         added++;
       }
     }
-    store.pairs.sort((x, y) => y.at - x.at);
+    next.pairs.sort((x, y) => y.at - x.at);
+    // 기록은 최근 것만 남으므로 넘치는 만큼 오래된 것부터 빠진다. 이 브라우저에 있던 것이 빠지면 먼저 묻는다
+    const cut = next.history.splice(HISTORY_MAX), mine = cut.filter((r) => store.history.includes(r)).length, left = cut.length - mine;
+    if (mine && !confirm(`기록은 최근 ${HISTORY_MAX}개까지만 남습니다. 가져오면 이 브라우저에 있던 오래된 기록 ${mine}개가 지워집니다. 계속할까요?`)) return;
+    added -= left;
+    store = next;
     persist();
     renderAll();
-    setStatus(added ? `기록 ${added}개를 가져왔습니다.` : '새로 가져올 기록이 없습니다. 이미 모두 들어 있습니다.');
+    setStatus((added ? `기록 ${added}개를 가져왔습니다.` : left ? '' : '새로 가져올 기록이 없습니다. 이미 모두 들어 있습니다.')
+      + (left ? ` 기록은 최근 ${HISTORY_MAX}개까지만 남아, 더 오래된 ${left}개는 넣지 않았습니다.` : ''));
   } catch (_) {
     setStatus('가져오지 못했습니다. Tonic에서 내보낸 파일인지 확인해 주세요.', 'error');
   }
@@ -963,7 +1024,8 @@ function finishRecording() {
 }
 
 // 녹음만 하기: 분석하지 않고 마이크나 탭 소리를 파일로 남긴다.
-el.recOnly.onclick = () => {
+el.recOnly.onclick = async () => {
+  await stop(); // 듣기를 준비하는 중이었으면 그만둔다
   document.body.classList.add('reconly');
   setStatus('녹음할 소리를 고르세요. 누르면 바로 녹음을 시작하고, 키는 분석하지 않습니다.');
 };
@@ -974,18 +1036,17 @@ if (!window.MediaRecorder) el.recOnly.hidden = true;
 if (el.tab.disabled) el.recTab.hidden = true;
 
 async function recordOnly(kind) {
-  const seq = ++beginSeq;
+  const s = await askInput(kind);
+  if (!s) return;
   try {
-    const s = await openInput(kind);
-    if (!s) return;
-    if (seq !== beginSeq) { s.getTracks().forEach((t) => t.stop()); return; } // 권한을 기다리는 사이 취소했다
     stream = s;
-    s.getAudioTracks()[0].addEventListener('ended', () => { if (stream === s) stop('공유가 끝나 녹음을 마쳤습니다.'); });
+    s.getAudioTracks()[0].addEventListener('ended', () => { if (stream === s) stop((isTab(s) ? '공유가 끝나' : '마이크 연결이 끊겨') + ' 녹음을 마쳤습니다.'); });
     startRecording();
     if (!recorder) { await stop(); setStatus('이 브라우저에서는 녹음을 시작하지 못했습니다.', 'error'); return; }
-    holdScreen();
+    holdScreen('listen');
     setStatus('녹음하는 중입니다. 분석은 하지 않습니다.');
   } catch (err) {
+    await stop();
     beginFailed(err);
   }
 }
@@ -1040,7 +1101,7 @@ function showRecNote() {
   if (ratios.length === 0) el.recNote.textContent = savedNote;
   else el.recNote.textContent = `녹음을 mp3로 바꾸는 중… ${Math.floor(Math.min(...ratios) * 100)}% (끝날 때까지 이 창을 닫지 마세요)`;
 }
-window.addEventListener('beforeunload', (e) => { if (converting.size) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (converting.size || recorder) { e.preventDefault(); e.returnValue = ''; } });
 
 async function toMp3(blob, onProgress) {
   const audio = await new OfflineAudioContext(1, 1, MP3_RATE).decodeAudioData(await blob.arrayBuffer());
@@ -1057,7 +1118,7 @@ async function pcmToMp3(data, sampleRate, onProgress) {
     encoder.postMessage(message, transfer);
   });
   const open = () => {
-    encoder = new Worker('mp3-worker.js?v=9');
+    encoder = new Worker('mp3-worker.js?v=10');
     encoder.onmessage = (e) => answer.resolve(e.data);
     encoder.onerror = (e) => answer.reject(new Error(e.message || 'mp3 변환기를 불러오지 못했습니다.'));
     return ask({ type: 'start', channels, sampleRate, kbps: MP3_KBPS[channels] });
@@ -1097,28 +1158,31 @@ el.audioFile.onchange = () => {
 };
 
 async function analyzeFile(file) {
+  if (workerFailed) { sayFailed(); return; }
   if (file.size > FILE_MAX_MB * 1024 * 1024) { setStatus(`파일이 너무 큽니다. ${FILE_MAX_MB}MB 이하만 분석할 수 있습니다.`, 'error'); return; }
   await stop();
   clearBuffer();
   const job = fileJob = { n: ++fileSeq, name: file.name.replace(/\.[^.]+$/, '').slice(0, 200) };
-  setStatus(`"${file.name}"을(를) 읽는 중…`);
+  const say = (...x) => { if (!stream) setStatus(...x); }; // 그 사이 듣기나 녹음을 시작했다면 그쪽 안내를 덮지 않는다
+  say(`"${file.name}"을(를) 읽는 중…`);
   try {
     const decoder = new OfflineAudioContext(1, 1, 44100);
     const audio = await decoder.decodeAudioData(await file.arrayBuffer());
     if (fileJob !== job) return; // 그 사이 다른 파일을 골랐다
     Shelf.add(file, file.name, 'file').catch(console.error);
-    if (audio.duration < MIN_SEC) { fileJob = null; setStatus('음원이 너무 짧습니다. 6초 이상이어야 합니다.', 'error'); return; }
+    if (audio.duration < MIN_SEC) { fileJob = null; say('음원이 너무 짧습니다. 6초 이상이어야 합니다.', 'error'); return; }
     // 여러 채널을 하나로 섞는다.
     const samples = new Float32Array(audio.length);
     for (let c = 0; c < audio.numberOfChannels; c++) {
       const data = audio.getChannelData(c);
       for (let i = 0; i < data.length; i++) samples[i] += data[i] / audio.numberOfChannels;
     }
-    setStatus(`"${file.name}"을(를) 분석하는 중… (${clock(audio.duration)})`);
+    say(`"${file.name}"을(를) 분석하는 중… (${clock(audio.duration)})`);
     worker.postMessage({ type: 'analyze', n: job.n, samples, sampleRate: audio.sampleRate }, [samples.buffer]);
   } catch (_) {
-    if (fileJob === job) fileJob = null;
-    setStatus('이 파일은 읽지 못했습니다. 이 브라우저가 지원하지 않는 형식이거나 너무 긴 음원일 수 있습니다.', 'error');
+    if (fileJob !== job) return;
+    fileJob = null;
+    say('이 파일은 읽지 못했습니다. 이 브라우저가 지원하지 않는 형식이거나 너무 긴 음원일 수 있습니다.', 'error');
   }
 }
 
@@ -1126,14 +1190,14 @@ function finishFile(m) {
   if (!fileJob || m.n !== fileJob.n) return;
   const job = fileJob;
   fileJob = null;
-  if (ctx) return; // 그 사이 듣기를 시작했다면 화면을 건드리지 않는다
-  fillResult(m);
-  showRegions(m.regions, m.duration, false);
-  showChords(null);
   addHistory({
     id: newId(), name: job.name, at: Date.now(), file: true,
     pc: m.pc, minor: m.minor, strength: m.strength, bpm: m.bpm || null, mod: modLabel(m.regions) || undefined, cents: centsOf(m),
   });
+  if (stream) { renderLists(); return; } // 그 사이 듣기나 녹음을 시작했다면 기록에만 남기고 화면은 건드리지 않는다
+  fillResult(m);
+  showRegions(m.regions, m.duration, false);
+  showChords(null);
   activeTab = 'history';
   renderLists();
   setStatus(`파일 분석을 마쳤습니다 (${clock(m.duration)}).` + (m.duration > 600 ? ' 길이가 길어 마지막 10분만 분석했습니다.' : ''));
@@ -1143,7 +1207,7 @@ function failFile(message) {
   if (!fileJob) return;
   fileJob = null;
   console.error(message);
-  setStatus('파일을 분석하지 못했습니다. 소리가 너무 작거나 짧을 수 있습니다.', 'error');
+  if (!stream) setStatus('파일을 분석하지 못했습니다. 소리가 너무 작거나 짧을 수 있습니다.', 'error');
 }
 
 // ───────── 같은 곡 비교 (두 버전의 같은 부분을 차례로 듣는다) ─────────

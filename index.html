@@ -45,7 +45,7 @@
   .top p { margin: 0 0 0 auto; color: var(--muted); font-size: 13px; text-align: right; }
   @media (max-width: 420px) { .top p { display: none; } body { padding: 18px 14px 56px; } .card { padding: 18px; } }
 
-  .layout { display: grid; gap: 24px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; } /* minmax(0, …)이 없으면 긴 곡 이름이 화면을 옆으로 밀어낸다 */
   @media (min-width: 980px) {
     .layout { grid-template-columns: minmax(0, 430px) minmax(0, 1fr); align-items: start; gap: 32px; }
     .col-main { position: sticky; top: 20px; }
@@ -53,14 +53,14 @@
   @media (max-width: 979px) { .shell { max-width: 540px; } }
 
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px; box-shadow: var(--shadow); }
-  h2 { font-size: 16px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; margin: 0; letter-spacing: -0.01em; white-space: nowrap; }
   .hint { font-size: 13px; color: var(--muted); margin: 0; }
 
   /* 버튼 */
   button, .btn {
     font: inherit; font-weight: 600; border-radius: 12px; padding: 11px 16px; cursor: pointer;
     border: 1px solid var(--line); background: var(--card); color: var(--text);
-    display: inline-flex; align-items: center; justify-content: center; gap: 8px; line-height: 1.3;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; line-height: 1.3; word-break: keep-all;
     transition: background .15s, border-color .15s, transform .05s;
   }
   button:hover:not(:disabled) { border-color: color-mix(in oklch, var(--text) 30%, var(--line)); }
@@ -159,8 +159,9 @@
 
   /* 노래 연습 */
   body.singing .layout { display: none; }
-  #sing { display: grid; gap: 16px; }
+  #sing { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   #sing .head { align-items: center; }
+  #sing-name { white-space: normal; overflow-wrap: anywhere; } /* 곡 이름은 길 수 있다 */
   #sing-status { margin: 0 2px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
   #sing-status:empty { display: none; }
   #sing-status.error { color: var(--low); }
@@ -220,6 +221,7 @@
   body.listening .dot { display: block; animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .25; transform: scale(.8); } }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } .seg, .seg-label { transition: none; } }
+  #status { min-width: 0; overflow-wrap: anywhere; }
   #status.error { color: var(--low); }
 
   #guide { margin-top: 16px; }
@@ -232,7 +234,7 @@
 
   /* 두 곡 비교 */
   #compare { margin-bottom: 20px; border-color: color-mix(in oklch, var(--accent) 45%, var(--line)); }
-  .pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; text-align: center; margin-top: 14px; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: center; text-align: center; margin-top: 14px; }
   .pair .label { font-size: 12px; color: var(--muted); }
   .pk { font-size: 26px; font-weight: 750; white-space: nowrap; letter-spacing: -0.02em; }
   .pn { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -505,7 +507,7 @@
         <summary>사용 방법</summary>
         <ul>
           <li><b>노래 연습</b>: 음원을 고르고 이어폰으로 들으며 부르면 음정과 박자를 점수로 알려 줍니다. 스피커로 틀면 원곡 소리가 마이크에 들어가 점수가 맞지 않습니다. 블루투스보다 유선 이어폰이 지연이 적습니다. 일부만 부를 때는 막대로 대강 잡고 분·초 칸에 숫자를 넣어 맞추세요. 0.1초까지 되고, 위아래 화살표로 1초씩(Shift와 함께는 0.1초씩) 옮길 수 있습니다. 반주가 섞인 음원에서 멜로디를 찾는 것이라 틀릴 수 있고, 보컬이 크고 반주가 단순할수록 정확합니다. "MR 만들기"를 하면 목소리만 뽑아 멜로디를 다시 찾으므로 훨씬 정확해집니다.</li>
-          <li><b>MR 만들기</b>: "노래 연습"에서 음원을 연 뒤 누르면 목소리를 빼고 반주만 남깁니다. 반주만 들으며 부르거나 mp3로 저장할 수 있습니다. 처음 한 번은 약 96MB를 내려받고, 5분짜리 곡에 컴퓨터 성능에 따라 1분에서 몇 분이 걸립니다. 그래픽 칩을 쓸 수 있는 최신 Chrome이나 Edge가 좋고, 다른 브라우저에서는 20분 넘게 걸릴 수 있습니다. 메모리를 2.5GB쯤 써서 태블릿과 휴대폰에서는 멈출 수 있습니다. 곡에 따라 목소리가 희미하게 남거나 악기가 함께 빠질 수 있습니다. 두 사람이 화음으로 부르는 대목은 멜로디를 정확히 찾지 못합니다.</li>
+          <li><b>MR 만들기</b>: "노래 연습"에서 음원을 연 뒤 누르면 목소리를 빼고 반주만 남깁니다. 반주만 들으며 부르거나 mp3로 저장할 수 있습니다. 처음 한 번은 약 96MB를 내려받고, 5분짜리 곡에 컴퓨터 성능에 따라 1분에서 몇 분이 걸립니다. 그래픽 칩을 쓸 수 있는 최신 Chrome, Edge, Safari가 좋고, 그렇지 않은 브라우저에서는 20분 넘게 걸릴 수 있습니다. 메모리를 2.5GB쯤 써서 태블릿과 휴대폰에서는 멈출 수 있습니다. 곡에 따라 목소리가 희미하게 남거나 악기가 함께 빠질 수 있습니다. 두 사람이 화음으로 부르는 대목은 멜로디를 정확히 찾지 못합니다.</li>
           <li><b>난이도</b>: 만점으로 보는 폭이 음정은 쉬움 60 · 보통 40 · 엄격 20센트, 박자는 0.20 · 0.12 · 0.07초입니다. 부른 뒤에 바꿔도 다시 매겨집니다.</li>
           <li><b>녹음만 하기</b>: 키를 분석하지 않고 마이크나 탭 소리를 파일로 저장합니다.</li>
           <li><b>마이크로 듣기</b>: 스피커로 음악을 틀면 됩니다. 어떤 앱이든 동작하지만 주변이 조용할수록 정확합니다.</li>
@@ -517,7 +519,7 @@
           <li>같은 곡의 두 버전을 연달아 틀면 자동으로 비교합니다. 곡 사이에 2~3초 조용한 구간이 없으면 "새 곡으로 다시 분석"을 눌러 구분해 주세요.</li>
           <li><b>같은 곡 비교</b>: 원곡과 리메이크의 같은 부분을 차례로 들려주면, 두 녹음의 음을 직접 맞춰 봐서 키 차이를 더 정확하게 잽니다.</li>
           <li><b>키 옮기기</b>: − / + 를 누르면 반음 단위로 올리거나 내렸을 때의 키, 코드, 카포 위치를 보여 줍니다.</li>
-          <li><b>튜닝</b>: 옛 음원이나 라이브처럼 음 전체가 표준(A=440Hz)보다 조금 높거나 낮게 녹음된 곡은, 그 어긋남을 재서 맞춘 뒤 키를 판정하고 몇 센트 벗어났는지 알려 줍니다(100센트 = 반음). 10센트 미만이면 표시하지 않습니다. "기준음 듣기"도 음원에 맞춘 높이로 울립니다.</li>
+          <li><b>튜닝</b>: 옛 음원이나 라이브처럼 음 전체가 표준(A=440Hz)보다 조금 높거나 낮게 녹음된 곡은, 그 어긋남을 재서 맞춘 뒤 키를 판정하고 몇 센트 벗어났는지 알려 줍니다(100센트 = 반음). 10센트 미만이면 표시하지 않습니다. "으뜸화음 들어 보기"도 음원에 맞춘 높이로 울립니다.</li>
           <li><b>전조</b>: 곡 중간에 키가 바뀌면 신뢰도 아래에 띠로 표시합니다. 바뀐 키가 40초쯤 이어지고 음이 뚜렷하게 달라졌을 때만 표시하며, 시점은 대략적인 값입니다.</li>
           <li><b>지금 코드</b>: 방금 들린 코드를 보여 줍니다. 장·단 3화음만 구분하는 참고용이라, 7화음이나 복잡한 코드는 가까운 3화음으로 나옵니다.</li>
           <li><b>녹음</b>: 듣는 중에 "녹음 시작"을 누르면 그때부터의 소리를 파일로 저장합니다(최대 30분). 저장 형식은 mp3와 원본(브라우저가 녹음한 형식 그대로) 중에서 고르며, mp3는 녹음이 끝난 뒤 이 기기 안에서 바꾸느라 잠시 걸립니다. 저장된 파일은 이 기기의 다운로드 폴더에 들어가며, 개인적으로 듣고 분석하는 용도로만 쓰세요.</li>
@@ -533,10 +535,10 @@
     </div>
   </div>
 </div>
-<script src="music.js?v=9"></script>
-<script src="shelf.js?v=9"></script>
-<script src="melody.js?v=9"></script>
-<script src="app.js?v=9"></script>
-<script src="sing.js?v=9"></script>
+<script src="music.js?v=10"></script>
+<script src="shelf.js?v=10"></script>
+<script src="melody.js?v=10"></script>
+<script src="app.js?v=10"></script>
+<script src="sing.js?v=10"></script>
 </body>
 </html>
