@@ -1,0 +1,41 @@
+UVR-MDX-NET-Inst_HQ_3.onnx
+
+노래에서 목소리를 빼고 반주만 남기는 모델. Ultimate Vocal Remover(UVR)가 배포하는 파일을 고치지 않고 그대로 담았다.
+이 프로젝트의 AGPL-3.0은 이 파일에 적용되지 않는다. 이 앱은 UVR의 공식 앱이 아니다.
+
+만든 곳  Ultimate Vocal Remover: Anjok07, aufr33
+         https://github.com/Anjok07/ultimatevocalremovergui
+구조     KUIELab의 MDX-Net
+         https://github.com/kuielab/mdx-net
+받은 곳  https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models
+sha256   317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc
+
+사용 조건 (2026-12-28에 확인한 것)
+- 이 모델에는 따로 붙은 라이선스 표시가 없다. UVR의 LICENSE(MIT)는 UVR의 코드에만 적용되고 모델은 각 만든이의
+  것이라고 하며, UVR의 모델 목록에도 이 모델의 만든이와 라이선스가 적혀 있지 않다.
+- UVR의 README는 다른 앱이 UVR의 코드나 모델을 쓸 때 UVR과 만든이를 밝혀 MIT 라이선스를 지켜 달라고 안내한다.
+  그 안내를 따라 여기와 앱 화면에 출처를 밝히고, 아래에 UVR의 MIT 라이선스를 옮겨 둔다.
+
+--------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2022 Ultimate Vocal Remover
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

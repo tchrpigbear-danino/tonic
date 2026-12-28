@@ -1,7 +1,7 @@
 // 이 브라우저 안의 보관함(IndexedDB). 음원 파일, 찾아 둔 멜로디, 연습 기록과 내 노래 녹음을 둔다. 서버로는 보내지 않는다.
 // 보관을 끄거나 브라우저가 막으면 메모리에만 두고, 창을 닫으면 사라진다.
 const Shelf = (() => {
-  const NAMES = ['songs', 'files', 'guides', 'takes', 'voices']; // 곡 정보, 음원 파일, 멜로디, 연습 결과, 내 노래 녹음
+  const NAMES = ['songs', 'files', 'guides', 'takes', 'voices']; // 곡 정보, 음원 파일(MR은 '곡/mr'), 멜로디, 연습 결과, 내 노래 녹음
   const KEEP_KEY = 'soundchecker.keepSongs';
   const memory = Object.fromEntries(NAMES.map((n) => [n, new Map()]));
   const same = (a, b) => a.name === b.name && a.size === b.size;
@@ -69,10 +69,13 @@ const Shelf = (() => {
     },
     update: (song) => put({ songs: song }, !memory.songs.has(song.id)),
     file: async (id) => { const f = await get('files', id); return f && f.blob; },
+    mr: (id) => get('files', id + '/mr'),
+    addMr: (id, blob) => put({ files: { id: id + '/mr', blob } }, keep && !memory.songs.has(id)),
     guide: (id) => get('guides', id),
     addGuide: (id, guide) => put({ guides: { id, ...guide } }, !memory.songs.has(id)),
     takes: async (songId) => (await all('takes')).filter((t) => t.songId === songId).sort((a, b) => b.at - a.at),
     addTake: (take, voice) => put({ takes: take, ...(voice ? { voices: { id: take.id, ...voice } } : {}) }, keep && !memory.songs.has(take.songId)),
+    updateTake: (take) => put({ takes: take }, !memory.takes.has(take.id)),
     voice: (id) => get('voices', id),
     async removeTake(id) {
       for (const n of ['takes', 'voices']) memory[n].delete(id);
@@ -81,9 +84,11 @@ const Shelf = (() => {
     async removeSong(id) {
       const takes = (await all('takes')).filter((t) => t.songId === id).map((t) => t.id);
       for (const n of ['songs', 'files', 'guides']) memory[n].delete(id);
+      memory.files.delete(id + '/mr');
       for (const t of takes) { memory.takes.delete(t); memory.voices.delete(t); }
       await run('readwrite', NAMES, (s) => {
         for (const n of ['songs', 'files', 'guides']) s(n).delete(id);
+        s('files').delete(id + '/mr');
         for (const t of takes) { s('takes').delete(t); s('voices').delete(t); }
       });
     },

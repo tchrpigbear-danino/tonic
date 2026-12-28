@@ -5,7 +5,8 @@
 - 마이크 또는 브라우저 탭 소리(Chrome·Edge)로 듣기
 - 듣는 소리를 mp3나 원본 형식으로 녹음해 저장 (분석 없이 녹음만도 가능)
 - 노래 연습: 원곡을 이어폰으로 들으며 부르면 음정과 박자를 점수로 확인 (전곡 또는 분·초로 정한 구간, 음정·박자 난이도 따로 조절)
-- 쓴 음원과 연습 기록을 그 브라우저 안에 보관
+- MR 만들기: 노래에서 목소리를 빼고 반주만 남겨, 들으며 부르거나 mp3로 저장
+- 쓴 음원과 MR, 연습 기록을 그 브라우저 안에 보관
 - 분석 기록 저장, 두 곡 비교, 같은 곡의 두 버전 비교(조옮김 폭 측정)
 - `test.html`: 키를 아는 곡 파일로 정확도 채점
 
@@ -38,3 +39,8 @@ npm run accuracy
 ## 라이선스
 
 분석에 [essentia.js](https://github.com/MTG/essentia.js)(AGPL-3.0)를 사용하므로 이 프로젝트도 AGPL-3.0을 따릅니다. `vendor/`에는 essentia.js 0.1.3 배포 파일과, mp3 저장에 쓰는 [lamejs](https://github.com/shijinyu/lamejs) 1.2.7([LAME](https://lame.sourceforge.io) 기반, LGPL-3.0, `vendor/LICENSE.lamejs`)이 들어 있습니다.
+
+MR 만들기에는 다음 두 가지를 씁니다. 둘 다 `vendor/`에 있고 이 프로젝트의 AGPL-3.0이 적용되지 않습니다.
+
+- [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui)(Anjok07, aufr33)의 모델 `UVR-MDX-NET-Inst_HQ_3`. 모델 자체에는 라이선스 표시가 없어, 다른 앱에서 쓸 때 출처를 밝혀 달라는 UVR의 안내를 따릅니다. 자세한 내용은 `vendor/mr/NOTICE`에 있습니다.
+- [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.31.1 (MIT, `vendor/ort-1.31.1/LICENSE`)

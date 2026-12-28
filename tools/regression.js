@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 회귀 시험: engine.js, melody.js, mp3-worker.js를 고친 뒤 기존 동작이 그대로인지 확인한다.
+// 회귀 시험: engine.js, melody.js, mr-core.js, mp3-worker.js를 고친 뒤 기존 동작이 그대로인지 확인한다.
 //
 //   npm test                 합성음 시험 (음원 파일 필요 없음)
 //   npm test -- --real       실제 곡 시험까지 (samples/regression/ 음원과 ffmpeg 필요)
@@ -215,8 +215,55 @@ function singing() {
   report('무음에서는 목소리를 찾지 않음', quiet.some((v) => v === v) ? ['소리를 찾음'] : [], '');
 }
 
+// MR 만들기의 앞뒤 계산: 가짜 모델을 끼워, 소리가 그대로 돌아오는지와 채널·이음매·크기를 본다. 진짜 모델은 브라우저에서만 돈다.
+async function mr() {
+  const C = require(path.join(ROOT, 'mr-core.js')), db = (e, g) => 10 * Math.log10(e / g + 1e-12);
+  const far = (x, y) => { let e = 0, g = 0; for (let i = 0; i < x.length; i++) { e += (x[i] - y[i]) ** 2; g += x[i] ** 2; } return db(e, g); };
+  const near = (label, v, max) => report(label, v < max ? [] : [`오차가 ${max}dB보다 작아야 합니다`], `오차 ${v.toFixed(0)}dB`);
+
+  let seed = 7;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const re = Float64Array.from({ length: C.N }, rand), im = Float64Array.from({ length: C.N }, rand), a = re.slice(), b = im.slice();
+  C.fft(a, b);
+  let worst = 0;
+  for (const k of [0, 1, 7, 2047, 2048, 3072, 4097, 6143]) {
+    let r = 0, i = 0;
+    for (let n = 0; n < C.N; n++) { const p = (-2 * Math.PI * ((k * n) % C.N)) / C.N; r += re[n] * Math.cos(p) - im[n] * Math.sin(p); i += re[n] * Math.sin(p) + im[n] * Math.cos(p); }
+    worst = Math.max(worst, Math.hypot(r - a[k], i - b[k]));
+  }
+  report('FFT가 정의와 같음', worst < 1e-9 ? [] : ['계산이 다릅니다'], worst.toExponential(1));
+
+  // 실제 곡처럼 조용히 시작하고 끝난다. 갑자기 끊으면 모델이 받지 않는 맨 아래 주파수가 섞여 끝에서만 오차가 커진다
+  const tone = (n, f, amp) => Float32Array.from({ length: n }, (_, i) => Math.min(1, i / 441, (n - 1 - i) / 441) * amp * (Math.sin((2 * Math.PI * f * i) / SR) + 0.4 * Math.sin((2 * Math.PI * f * 3.1 * i) / SR + 1)));
+  const same = async (spec) => spec.map((v) => v / C.GAIN); // 받은 것을 모두 반주라고 하는 모델
+  // 토막 하나로 끝나는 짧은 곡, 두 토막이 막 되는 곡, 여러 토막짜리 곡
+  for (const n of [SR * 5, C.CHUNK - C.N, C.CHUNK - C.N + 1, SR * 16]) {
+    const L = tone(n, 220, 0.4), R = tone(n, 523, 0.3), steps = [], { back, voice } = await C.split([L.slice(), R.slice()], same, (k, of) => steps.push(`${k}/${of}`));
+    const label = `${(n / SR).toFixed(2)}초 스테레오 그대로 돌아옴`, v = Math.max(far(L, back[0]), far(R, back[1])), left = Math.max(...voice.map((x) => db(x.reduce((z, y) => z + y * y, 0), n * 0.08)));
+    report(label, [v < -70 ? '' : '반주가 달라졌습니다', left < -70 ? '' : '목소리 쪽에 소리가 남았습니다', steps.length === C.chunks(n) && steps.at(-1) === `${steps.length}/${steps.length}` ? '' : '토막 수가 다릅니다'].filter(Boolean), `반주 ${v.toFixed(0)}dB · 목소리 ${left.toFixed(0)}dB · 토막 ${steps.length}`);
+  }
+  const n = SR * 8, L = tone(n, 330, 0.4), R = tone(n, 440, 0.4);
+  const mono = await C.split([L.slice()], same);
+  near('모노', far(L, mono.back[0]), -70);
+  // 오른쪽 그림만 지우는 모델: 왼쪽은 반주에, 오른쪽은 목소리에 남아야 한다
+  const half = await C.split([L.slice(), R.slice()], async (spec) => { const y = await same(spec); y.fill(0, y.length / 2); return y; });
+  near('좌우가 섞이지 않음', Math.max(far(L, half.back[0]), far(R, half.voice[1])), -70);
+  // 목소리가 원곡보다 6dB 작으면 노래이고 26dB 작으면 찌꺼기다. 노래가 2초뿐이면 노래로 보지 않고, 4초면 나머지가 조용해도 노래로 본다
+  const parts = (gain, sec = 8) => { const v = L.map((x, i) => (i < sec * SR ? x * gain : 0)); return C.hasVoice([v], [L.map((x, i) => x - v[i])]); };
+  const heard = [parts(0.5), parts(0.05), parts(0.5, 2), parts(0.5, 4)];
+  report('노래가 있는지 가려냄', heard.join() === 'true,false,false,true' ? [] : ['-6dB, -26dB, 2초, 4초가 차례로 있음, 없음, 없음, 있음이어야 합니다'], heard.map((v) => (v ? '있음' : '없음')).join(' · '));
+  // 3초에만 1을 넘는 소리: 그 둘레만 줄고 나머지는 그대로여야 한다. 양쪽에 같은 배율이 걸려야 소리의 자리가 흔들리지 않는다
+  const burst = L.map((v, i) => v * (Math.abs(i - 3 * SR) < 300 ? 3 : 1)), pair = [burst.slice(), L.slice()], a0 = 3 * SR - 1200, b0 = 3 * SR + 1200;
+  C.tame(pair);
+  const most = (x) => x.reduce((z, v) => Math.max(z, Math.abs(v)), 0), top = most(pair[0]), kept = [0, 1].every((c) => [[0, a0], [b0, n]].every(([p, q]) => pair[c].subarray(p, q).every((v, i) => v === [burst, L][c][p + i])));
+  let tilt = 0;
+  for (let i = a0; i < b0; i++) if (Math.abs(burst[i]) > 0.01 && Math.abs(L[i]) > 0.01) tilt = Math.max(tilt, Math.abs(pair[0][i] / burst[i] - pair[1][i] / L[i]));
+  report('넘치는 순간만 줄임', [top <= 1.00001 && top > 0.9 ? '' : '최대값이 1이어야 합니다', kept ? '' : '넘치지 않은 곳이 달라졌습니다', tilt < 1e-4 ? '' : '좌우 배율이 다릅니다'].filter(Boolean), `최대 ${most(burst).toFixed(2)} → ${top.toFixed(3)}`);
+}
+
 const PARTS = {
   singing,
+  mr,
   mp3,
   synth: synthetic,
   long: longSong,
@@ -244,11 +291,11 @@ async function main() {
     if (!PARTS[part]) { console.error('없는 묶음입니다. 가능한 값: ' + Object.keys(PARTS).join(', ')); process.exitCode = 1; return; }
     const { EssentiaWASM, Essentia } = require(path.join(ROOT, 'node_modules/essentia.js'));
     engine = require(path.join(ROOT, 'engine.js'))(new Essentia(EssentiaWASM));
-    PARTS[part]();
+    await PARTS[part]();
     process.exitCode = failed ? 1 : 0;
     return;
   }
-  const names = process.argv.includes('--real') ? Object.keys(PARTS) : ['mp3', 'singing', 'synth', 'long'];
+  const names = process.argv.includes('--real') ? Object.keys(PARTS) : ['mp3', 'mr', 'singing', 'synth', 'long'];
   const ok = await Promise.all(names.map(runPart));
   const bad = names.filter((_, i) => !ok[i]);
   console.log(bad.length ? `\n실패한 묶음: ${bad.join(', ')}` : '\n모두 통과');

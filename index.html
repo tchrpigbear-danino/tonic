@@ -183,8 +183,15 @@
   }
   .sing-set { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 20px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
   .sing-set label { display: flex; align-items: center; justify-content: space-between; gap: 10px; white-space: nowrap; }
-  .sing-set select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; }
-  body.sing-on .sing-range, body.sing-on .sing-set, body.sing-on #sing-other, body.sing-on #sing-play, body.sing-on #sing-takes-box { display: none; }
+  .sing-mr { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
+  .sing-mr-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+  .sing-mr-row label { display: flex; align-items: center; gap: 10px; }
+  #sing-mr-text { flex: 1 1 240px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #sing-mr-text:empty { display: none; }
+  #sing-mr-bar { display: block; width: 100%; height: 8px; margin-top: 10px; accent-color: var(--accent); }
+  #sing-mr-bar[hidden] { display: none; }
+  .sing-set select, .sing-mr select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; }
+  body.sing-on .sing-range, body.sing-on .sing-set, body.sing-on .sing-mr, body.sing-on #sing-other, body.sing-on #sing-play, body.sing-on #sing-takes-box { display: none; }
   body.sing-on #sing-go { grid-column: 1 / -1; }
   body.sing-on #sing-go { background: var(--low); border-color: var(--low); color: #fff; }
   .song-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
@@ -199,6 +206,7 @@
   #sing-bars dd { margin: 0; min-width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
   #sing-advice { margin: 14px 0; padding-left: 18px; font-size: 14px; }
   #sing-advice:empty { display: none; }
+  #sing-advice:empty + .acts { margin-top: 16px; }
   #sing-weak li { display: block; }
   #sing-weak p { margin: 4px 0 8px; font-size: 14px; }
   .weak-head { display: flex; align-items: baseline; gap: 10px; }
@@ -325,8 +333,16 @@
       <div class="sing-set">
         <label>음정 난이도 <select id="sing-level-pitch"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">엄격</option></select></label>
         <label>박자 난이도 <select id="sing-level-time"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">엄격</option></select></label>
-        <label>원곡 크기 <input type="range" id="sing-vol" min="10" max="100" value="80"></label>
+        <label>음원 크기 <input type="range" id="sing-vol" min="10" max="100" value="80"></label>
         <button id="sing-whole" class="small">구간을 곡 전체로</button>
+      </div>
+      <div class="sing-mr">
+        <div class="sing-mr-row">
+          <span id="sing-mr-text"></span>
+          <label id="sing-track-row" hidden>들으며 부를 소리 <select id="sing-track"><option value="song">원곡</option><option value="mr">MR (반주만)</option></select></label>
+          <button id="sing-mr-go" class="small">MR 만들기</button>
+        </div>
+        <progress id="sing-mr-bar" max="1" aria-label="MR 만들기 진행 정도" hidden></progress>
       </div>
       <div class="controls"><button id="sing-play">원곡 듣기</button><button id="sing-go" class="primary">노래 시작</button></div>
     </section>
@@ -336,7 +352,7 @@
       <div class="head"><h2>이번 점수</h2><span class="hint" id="sing-summary"></span></div>
       <div class="sing-score"><div id="sing-total"></div><dl id="sing-bars"></dl></div>
       <ul id="sing-advice"></ul>
-      <div class="acts"><button id="sing-hear-mine" class="small">내 노래 듣기</button><button id="sing-hear-both" class="small">원곡과 함께 듣기</button><button id="sing-save" class="small">내 노래 mp3로 저장</button></div>
+      <div class="acts"><button id="sing-hear-mine" class="small">내 노래 듣기</button><button id="sing-hear-both" class="small">원곡과 함께 듣기</button><button id="sing-hear-mr" class="small" hidden>MR과 함께 듣기</button><button id="sing-save" class="small">내 노래 mp3로 저장</button></div>
       <h2 id="sing-weak-head" style="margin-top:22px"></h2>
       <ul id="sing-weak" class="song-list"></ul>
     </section>
@@ -488,7 +504,8 @@
       <details>
         <summary>사용 방법</summary>
         <ul>
-          <li><b>노래 연습</b>: 음원을 고르고 이어폰으로 들으며 부르면 음정과 박자를 점수로 알려 줍니다. 스피커로 틀면 원곡 소리가 마이크에 들어가 점수가 맞지 않습니다. 블루투스보다 유선 이어폰이 지연이 적습니다. 일부만 부를 때는 막대로 대강 잡고 분·초 칸에 숫자를 넣어 맞추세요. 0.1초까지 되고, 위아래 화살표로 1초씩(Shift와 함께는 0.1초씩) 옮길 수 있습니다. 반주가 섞인 음원에서 멜로디를 찾는 것이라 틀릴 수 있고, 보컬이 크고 반주가 단순할수록 정확합니다. 보컬만 있는 파일이 있으면 그것이 가장 좋습니다.</li>
+          <li><b>노래 연습</b>: 음원을 고르고 이어폰으로 들으며 부르면 음정과 박자를 점수로 알려 줍니다. 스피커로 틀면 원곡 소리가 마이크에 들어가 점수가 맞지 않습니다. 블루투스보다 유선 이어폰이 지연이 적습니다. 일부만 부를 때는 막대로 대강 잡고 분·초 칸에 숫자를 넣어 맞추세요. 0.1초까지 되고, 위아래 화살표로 1초씩(Shift와 함께는 0.1초씩) 옮길 수 있습니다. 반주가 섞인 음원에서 멜로디를 찾는 것이라 틀릴 수 있고, 보컬이 크고 반주가 단순할수록 정확합니다. "MR 만들기"를 하면 목소리만 뽑아 멜로디를 다시 찾으므로 훨씬 정확해집니다.</li>
+          <li><b>MR 만들기</b>: "노래 연습"에서 음원을 연 뒤 누르면 목소리를 빼고 반주만 남깁니다. 반주만 들으며 부르거나 mp3로 저장할 수 있습니다. 처음 한 번은 약 96MB를 내려받고, 5분짜리 곡에 컴퓨터 성능에 따라 1분에서 몇 분이 걸립니다. 그래픽 칩을 쓸 수 있는 최신 Chrome이나 Edge가 좋고, 다른 브라우저에서는 20분 넘게 걸릴 수 있습니다. 메모리를 2.5GB쯤 써서 태블릿과 휴대폰에서는 멈출 수 있습니다. 곡에 따라 목소리가 희미하게 남거나 악기가 함께 빠질 수 있습니다. 두 사람이 화음으로 부르는 대목은 멜로디를 정확히 찾지 못합니다.</li>
           <li><b>난이도</b>: 만점으로 보는 폭이 음정은 쉬움 60 · 보통 40 · 엄격 20센트, 박자는 0.20 · 0.12 · 0.07초입니다. 부른 뒤에 바꿔도 다시 매겨집니다.</li>
           <li><b>녹음만 하기</b>: 키를 분석하지 않고 마이크나 탭 소리를 파일로 저장합니다.</li>
           <li><b>마이크로 듣기</b>: 스피커로 음악을 틀면 됩니다. 어떤 앱이든 동작하지만 주변이 조용할수록 정확합니다.</li>
@@ -505,21 +522,21 @@
           <li><b>지금 코드</b>: 방금 들린 코드를 보여 줍니다. 장·단 3화음만 구분하는 참고용이라, 7화음이나 복잡한 코드는 가까운 3화음으로 나옵니다.</li>
           <li><b>녹음</b>: 듣는 중에 "녹음 시작"을 누르면 그때부터의 소리를 파일로 저장합니다(최대 30분). 저장 형식은 mp3와 원본(브라우저가 녹음한 형식 그대로) 중에서 고르며, mp3는 녹음이 끝난 뒤 이 기기 안에서 바꾸느라 잠시 걸립니다. 저장된 파일은 이 기기의 다운로드 폴더에 들어가며, 개인적으로 듣고 분석하는 용도로만 쓰세요.</li>
           <li><b>파일 분석</b>: 녹음해 둔 파일이나 음원 파일을 골라 통째로 분석합니다. 브라우저가 열 수 있는 형식이어야 합니다.</li>
-          <li><b>보관</b>: 연 음원, 녹음, 연습 기록은 "노래 연습"의 보관함에 남습니다. 브라우저의 사이트 데이터를 지우면 함께 사라지고, 사파리는 이 사이트를 7일 동안 쓰지 않으면 지울 수 있습니다(홈 화면에 추가하면 덜합니다). 꼭 남길 것은 파일로 저장해 두세요.</li>
+          <li><b>보관</b>: 연 음원과 MR, 녹음, 연습 기록은 "노래 연습"의 보관함에 남습니다. 브라우저의 사이트 데이터를 지우면 함께 사라지고, 사파리는 이 사이트를 7일 동안 쓰지 않으면 지울 수 있습니다(홈 화면에 추가하면 덜합니다). 꼭 남길 것은 파일로 저장해 두세요.</li>
           <li>기록은 이 브라우저에만 보관됩니다. 다른 기기로 옮기려면 "기록 내보내기"로 파일을 만들고 그 기기에서 "가져오기"를 누르세요.</li>
           <li>키를 아는 곡 파일로 정확도를 재 보려면 <a href="test.html">정확도 시험</a> 페이지를 여세요.</li>
           <li>소리와 파일은 이 기기 안에서만 분석하며 어디로도 전송하지 않습니다. 음원과 녹음은 이 기기에만 저장됩니다.</li>
         </ul>
       </details>
 
-      <p class="foot">분석에 <a href="https://github.com/MTG/essentia.js">essentia.js</a>를, mp3 저장에 <a href="https://github.com/shijinyu/lamejs">lamejs</a>(<a href="https://lame.sourceforge.io">LAME</a>)를 사용합니다 · <a href="https://github.com/tchrpigbear-danino/tonic">소스 코드 (AGPL-3.0)</a></p>
+      <p class="foot">분석에 <a href="https://github.com/MTG/essentia.js">essentia.js</a>를, mp3 저장에 <a href="https://github.com/shijinyu/lamejs">lamejs</a>(<a href="https://lame.sourceforge.io">LAME</a>)를, MR 만들기에 <a href="https://github.com/Anjok07/ultimatevocalremovergui">Ultimate Vocal Remover</a>(Anjok07, aufr33)의 모델과 <a href="https://github.com/microsoft/onnxruntime">ONNX Runtime</a>을 사용합니다 · <a href="https://github.com/tchrpigbear-danino/tonic">소스 코드 (AGPL-3.0)</a></p>
     </div>
   </div>
 </div>
-<script src="music.js?v=8"></script>
-<script src="shelf.js?v=8"></script>
-<script src="melody.js?v=8"></script>
-<script src="app.js?v=8"></script>
-<script src="sing.js?v=8"></script>
+<script src="music.js?v=9"></script>
+<script src="shelf.js?v=9"></script>
+<script src="melody.js?v=9"></script>
+<script src="app.js?v=9"></script>
+<script src="sing.js?v=9"></script>
 </body>
 </html>

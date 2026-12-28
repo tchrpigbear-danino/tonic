@@ -43,7 +43,7 @@ let workerReady = false, workerFailed = false;
 let audioStartedAt = 0, audioFallback = false, recovering = false; // 오디오 장치가 응답하지 않을 때의 복구 상태
 let beginSeq = 0; // 시작 요청 번호. 권한을 묻는 사이 취소하거나 다시 누르면 앞선 요청을 버린다.
 
-const worker = new Worker('worker.js?v=8');
+const worker = new Worker('worker.js?v=9');
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') { workerReady = true; return; }
@@ -154,7 +154,7 @@ async function openAudio(noSink) {
   ctx = noSink ? new AudioContext({ sinkId: { type: 'none' } }) : new AudioContext();
   audioStartedAt = performance.now();
   audioFallback = noSink;
-  await ctx.audioWorklet.addModule('recorder-worklet.js?v=8');
+  await ctx.audioWorklet.addModule('recorder-worklet.js?v=9');
   ring = new Float32Array(Math.floor(ctx.sampleRate * WINDOW_SEC));
   clearBuffer();
 
@@ -1057,7 +1057,7 @@ async function pcmToMp3(data, sampleRate, onProgress) {
     encoder.postMessage(message, transfer);
   });
   const open = () => {
-    encoder = new Worker('mp3-worker.js?v=8');
+    encoder = new Worker('mp3-worker.js?v=9');
     encoder.onmessage = (e) => answer.resolve(e.data);
     encoder.onerror = (e) => answer.reject(new Error(e.message || 'mp3 변환기를 불러오지 못했습니다.'));
     return ask({ type: 'start', channels, sampleRate, kbps: MP3_KBPS[channels] });
