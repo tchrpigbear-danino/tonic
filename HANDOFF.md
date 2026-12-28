@@ -100,6 +100,14 @@ git에 없는 것은 따로 옮겨야 한다: `CLAUDE.local.md`(서버 정보), 
 - 콘솔의 `static.cloudflareinsights.com` 차단 오류는 Cloudflare가 끼워 넣는 통계 스크립트가 막힌 것이며 동작에 영향이 없다.
 - 파일을 늦게 받을 때만 나타나는 문제가 있다. 푸시한 뒤 실제 사이트를 새로 고치고 **첫 동작**부터 확인한다.
 
+## 브라우저에서 시험할 때
+
+- 마이크 대신 합성 소리나 음원을 넣는다. `MediaDevices.prototype.getUserMedia`를 바꿔 `createMediaStreamDestination()`의 `stream`을 돌려주면 된다. `navigator.mediaDevices`에 직접 붙이면 iPhone에서 사라져 진짜 권한 창이 뜬 적이 있다.
+- 노래 연습의 시험용 목소리는 앱과 같은 AudioContext(`Sing.state.ac`)에서 튼다. 따로 만들면 다른 앱에 다녀오는 사이 노래와 어긋나 점수가 낮게 나온다. 같은 데서 틀면 다녀와도 점수가 같았다.
+- iPhone은 화면을 실제로 한 번 눌러야 소리가 켜진다. 스크립트로 누른 것은 인정되지 않는다.
+- 저장은 `HTMLAnchorElement.prototype.click`을 바꿔 파일 이름과 크기만 확인하면 다운로드 폴더에 남지 않는다.
+- Mac에서는 `WKWebView`를 여는 작은 Swift 프로그램으로 Safari 엔진을 시험할 수 있다. `websiteDataStore`를 `.nonPersistent()`로 두면 개인정보 보호 창과 같은 상태가 된다.
+
 ## 아직 확인하지 못한 것
 
 Mac의 Safari 엔진(WebKit 26.5)과 iPhone 17 Pro 시뮬레이터(iOS 26.4)에서는 2026-12-28에 듣기, 녹음과 mp3 저장, 파일 분석, 노래 연습, 보관함, MR 만들기를 확인했다. 마이크에는 음원 파일의 소리를 대신 넣었다. 남은 것은 다음과 같다.
